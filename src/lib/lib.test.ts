@@ -6,7 +6,7 @@ import { better, costOf, DIFFICULTIES, MODELS, ROUTES, sortQuestion } from './mo
 import airportsJson from '../data/airports.json';
 
 import { rank, type Airport } from './airports';
-import { arrange, arrivals, blend, bounds, flightItems, freeHours, hikeDays, hikeItem, hopText, leftText, pickArrival, priceKey, readWishes, rideItems, roomFor, searchKey, shown, stayCap, stayQuery, tourDays, tourItem, within } from './autoplan';
+import { bestFirst, stayItem, arrange, arrivals, blend, bounds, flightItems, freeHours, hikeDays, hikeItem, hopText, leftText, pickArrival, priceKey, readWishes, rideItems, roomFor, searchKey, shown, stayCap, stayQuery, tourDays, tourItem, within } from './autoplan';
 import { wikiToMarkdown, yearBefore } from './api';
 import { readZip } from './backup';
 import { DEFAULT_SHARES, KINDS, LEVELS, missingNights, money, nightGaps, nightlyCap, normalizeShares, parseNumber, summarize } from './budget';
@@ -15,8 +15,10 @@ import { toICS } from './ics';
 import { activityLinks, flightLinks, foodLinks, landLinks, outdoorLinks, stayLinks, transportLinks, type Query } from './links';
 import { climb, effort, hikeText, isWild, pickHikes, sample, trace } from './outdoors';
 import { airlineName } from './airlines';
-import { gradeOf, monthPrices, nextMonth, weeksOf } from './calendar';
-import { amount, cheapest, commute, findCheapest, findFlights, findStays, rankFlights, rankStays, readLastminute, readReply, readStays, settled, varied, type StayMemo } from './prices';
+import { gradeOf, monthPrices, nextMonth, weeksOf, worthMoving } from './calendar';
+import { bookHotel, pickRoom, share } from './hotels';
+import { amount, apart, cheapest, commute, findCheapest, findFlights, findStays, rankFlights, rankStays, readLastminute, readStays, settled, varied, type StayMemo } from './prices';
+import { readReply } from './mcp';
 import { findVideos, readVideos, testYoutube } from './videos';
 import { cleanTitle, confirmTours, findTours, fits, pickTours, readDates, shortlist, sureOnly, themeOf, tourCost, tourLink, type TourDay } from './tours';
 import { byRoad, cityCodes, hopCost, reach, sides } from './reach';
@@ -539,9 +541,15 @@ describe('lo más barato posible', () => {
     });
     const both = { home: new Map([['GRX', 18], ['AGP', 135], ['SVQ', 252]]), there: new Map([['FCO', 30], ['CIA', 15], ['PSR', 200]]) };
     expect(await findCheapest({ start: '2027-04-20', end: '2027-04-24', adults: 1, currency: 'EUR' }, both)).toEqual([]);
-    const [kiwi, last] = [asked.filter((x) => x.url.includes('kiwi')), asked.filter((x) => x.url.includes('lastminute'))];
+    const of = (who: string, loose = false) => asked.filter((x) => x.url.includes(who) && loose === !(x.a.returnDate ?? x.a.end_date));
+    const [kiwi, last] = [of('kiwi'), of('lastminute')];
     expect(kiwi.map(({ a }) => [a.flyFrom, a.flyTo, a.sort])).toEqual([['GRX', 'FCO,CIA', 'price'], ['GRX,AGP,SVQ', 'FCO,CIA,PSR', 'price']]);
     expect(last.map(({ a }) => `${a.departure}-${a.arrival}`)).toEqual(['GRX-ROM', 'GRX-PSR', 'AGP-ROM', 'AGP-PSR', 'SVQ-ROM', 'SVQ-PSR']);
+    // Y los billetes sueltos de ida y de vuelta.
+    expect(of('kiwi', true).map(({ a }) => [a.flyFrom, a.flyTo, a.departureDate])).toEqual([
+      ['GRX', 'FCO,CIA', '20/04/2027'], ['GRX,AGP,SVQ', 'FCO,CIA,PSR', '20/04/2027'], ['FCO,CIA', 'GRX', '24/04/2027'], ['FCO,CIA,PSR', 'GRX,AGP,SVQ', '24/04/2027'],
+    ]);
+    expect(of('lastminute', true).map(({ a }) => `${a.departure}-${a.arrival} ${a.start_date}`)).toEqual(['GRX-ROM 2027-04-20', 'GRX-PSR 2027-04-20', 'ROM-GRX 2027-04-24', 'PSR-GRX 2027-04-24']);
     vi.stubGlobal('fetch', async () => new Response('', { status: 500 }));
     await expect(findCheapest({ start: '2027-04-20', adults: 1, currency: 'EUR' }, both)).rejects.toThrow(/Kiwi/);
   });
@@ -587,6 +595,7 @@ describe('lo más barato posible', () => {
     const asked: string[] = [];
     vi.stubGlobal('fetch', async (_: string, init: RequestInit) => {
       const { name, arguments: a } = JSON.parse(init.body as string).params;
+      if (!name.startsWith('trivago')) return new Response('', { status: 500 });
       asked.push(a.query ?? `${name.includes('radius')} ${a.latitude}`);
       const h = (id: string, lat: number, lon: number, price: number) => ({ accommodation_id: id, accommodation_name: id, latitude: lat, longitude: lon, deals: [{ advertiser: 'x', currency: 'EUR', price_per_stay: `${price} €`, deal_url: 'https://x.es' }] });
       const accommodations = a.query === 'Milán, Italia' ? [h('nombre', 45.5, 9.2, 91), h('otro milán', 5, 5, 10)] : a.query === 'BGY' ? [h('aeropuerto', 45.67, 9.69, 80)] : a.latitude === 45.46 ? [h('centro', 45.46, 9.19, 150)] : [];
@@ -600,6 +609,69 @@ describe('lo más barato posible', () => {
     expect(new Set(asked)).toEqual(new Set(['true 45.46', 'Milán, Italia', 'true 45.67', 'Milan Bergamo airport', 'BGY']));
     // En los demás niveles se pregunta como siempre.
     expect(stayQuery({ ...milan, level: 'medio' }, '2027-04-20', '2027-04-24', 40)).not.toHaveProperty('name');
+  });
+  it('dos billetes sueltos solo si mejoran, contando los traslados, y cada uno con su precio y su enlace', () => {
+    const at = { home: new Map([['GRX', 18], ['AGP', 135]]), there: new Map([['FCO', 30], ['CIA', 15]]) };
+    const one = (id: string, price: number, from: string, to: string, dep: string, seller: string): Flight => ({ ...fly(id, price), back: undefined, seller, link: `https://${id}.es`, out: leg({ numbers: id, from, to, dep, arr: dep.replace('T1', 'T2') }) });
+    const out = [one('a', 40, 'GRX', 'FCO', '2027-04-20T10:00', 'Kiwi.com'), one('b', 35, 'AGP', 'FCO', '2027-04-20T11:00', 'lastminute.com')];
+    const back = [one('c', 25, 'FCO', 'GRX', '2027-04-24T10:00', 'lastminute.com'), one('d', 20, 'FCO', 'GRX', '2027-04-20T12:00', 'Kiwi.com')];
+    const whole = (price: number) => [{ ...fly('w', price), out: leg({ from: 'GRX', to: 'FCO' }), back: leg({ from: 'FCO', to: 'GRX' }) }];
+    // El de Málaga cuesta menos, pero hay que ir; y no se puede volver antes de llegar.
+    const [best] = apart(out, back, at, 1, 1, whole(80));
+    expect([best!.id, best!.price, best!.seller, best!.back!.dep]).toEqual(['a+c', 65, 'Kiwi.com y lastminute.com', '2027-04-24T10:00']);
+    expect(apart(out, back, at, 1, 1, whole(65))).toEqual([]);
+    const items = flightItems(roma, best!);
+    expect(items.map((i) => [i.price, i.link, i.date])).toEqual([[40, 'https://a.es', '2027-04-20'], [25, 'https://c.es', '2027-04-24']]);
+    expect(items[1]!.notes).toMatch(/lastminute\.com/);
+  });
+  it('no manda a otro aeropuerto por menos de lo que puede fallar la estimación, y respeta el tope', () => {
+    const usual = (id: string, price: number): Flight => ({ ...fly(id, price), hops: [] });
+    const far = { ...fly('valencia', 120), hops: [hop('vuelve', 'aeropuerto de Valencia', 'Madrid', 352, 64)] };
+    expect(bestFirst([far, usual('madrid', 195)]).map((f) => f.id)).toEqual(['madrid', 'valencia']);
+    expect(bestFirst([usual('madrid', 230), far]).map((f) => f.id)).toEqual(['valencia', 'madrid']);
+    expect(bestFirst([usual('madrid', 195), far], 190).map((f) => f.id)).toEqual(['valencia', 'madrid']);
+    // Dos compras tienen que ahorrar algo más que calderilla.
+    const two = { ...usual('sueltos', 192), apart: { price: 90, currency: 'EUR', rate: 1, link: 'https://x.es', seller: 'x', first: 'y' } };
+    expect(bestFirst([two, usual('madrid', 195)], undefined, 10)[0]!.id).toBe('madrid');
+    expect(bestFirst([two, usual('madrid', 210)], undefined, 10)[0]!.id).toBe('sueltos');
+  });
+  it('reparte a la gente por habitaciones y no ofrece las que son solo para mujeres o para hombres', () => {
+    expect([share(5, 2), share(4, 1), share(3, 3)]).toEqual(['3;2', '4', '1;1;1']);
+    const r = (room_name: string, price: number) => ({ rate_id: room_name, room_name, price, currency: 'EUR' });
+    expect(pickRoom([r('Mixta, 8 camas', 88), r('Dormitorio compartido, solo para mujeres', 77.4)])).toEqual({ room: r('Mixta, 8 camas', 88), only: 'Solo para mujeres hay desde 77 €' });
+    expect(pickRoom([r('Female dorm', 60)])).toBeUndefined();
+    expect(pickRoom([r('Doble', 90), r('Doble con vistas', 120)])).toEqual({ room: r('Doble', 90) });
+  });
+  it('confirma el precio de cada hotel de lastminute.com y se queda la cama más barata de los dos buscadores', async () => {
+    const booked: string[] = [];
+    vi.stubGlobal('fetch', async (_: string, init: RequestInit) => {
+      const { name, arguments: a } = JSON.parse(init.body as string).params;
+      const say = (structuredContent: object) => new Response(JSON.stringify({ result: { structuredContent } }));
+      if (name.startsWith('trivago')) return say({ accommodations: [{ accommodation_id: 't1', accommodation_name: 'Hotel Colón', latitude: 41.9, longitude: 12.5, deals: [{ advertiser: 'x', currency: 'EUR', price_per_stay: '120 €', deal_url: 'https://x.es' }] }] });
+      if (name === 'resolve_destination_id') return say({ success: false, suggestions: [{ id: '9', name: 'Roma', country: 'Australia' }, { id: '131028', name: 'Roma', country: 'Italia' }] });
+      if (name === 'search_only_hotel') return say(a.destination === '131028' ? { search_id: 7, products_summary: [[1, 60], [2, 80], [3, 110], [4, 300]].map(([id, price]) => ({ internal_id_hotel: id, name: id === 3 ? 'Colon Hotel Roma' : `H${id}`, price_total: price, rating: 82, reviews: 10 })) } : {});
+      if (name === 'hotel_details') return say(a.hotel_id === 2 ? { latitude: 41.89, longitude: 12.51 } : { latitude: 41.9, longitude: 12.5 });
+      // El primero ya no existe y el segundo sale más caro de lo que decía.
+      if (name === 'select_hotel_options') return say({ pricing_id: `p${a.hotel_internal_id}`, room_options: a.hotel_internal_id === 1 ? [] : [{ rate_id: 'r', room_name: 'Doble', price: { 2: 95, 3: 110 }[a.hotel_internal_id as number] ?? 300, currency: 'EUR' }] });
+      booked.push(`${name} ${JSON.stringify(a)}`);
+      return say(name === 'create_cart' ? { cart_id: 'c' } : { checkout_url: 'https://secure.lastminute.com/hdp/checkout/carts/1' });
+    });
+    const { list } = await findStays(stayQuery(roma, '2027-04-20', '2027-04-24', 0));
+    // El mismo hotel en los dos sitios sale una vez, con el precio más bajo.
+    expect(list.map((s) => [s.name, s.price, s.seller])).toEqual([['H2', 95, 'lastminute.com'], ['Colon Hotel Roma', 110, 'lastminute.com'], ['H4', 300, 'lastminute.com']]);
+    expect(list[0]).toMatchObject({ score: 8.2, link: '', book: { place: '131028', hotel: 2, guests: '2' } });
+    expect(stayItem(roma, list[0]!)).toMatchObject({ link: undefined, price: 95 });
+    expect(await bookHotel(list[0]!)).toEqual({ url: 'https://secure.lastminute.com/hdp/checkout/carts/1', price: 95 });
+    expect(booked).toEqual(['create_cart {"pricing_id":"p2","rate_id":"r","lang":"es"}', 'create_checkout_link {"cart_id":"c"}']);
+    // Una página de pago de otro sitio no se abre.
+    vi.stubGlobal('fetch', async (_: string, init: RequestInit) => {
+      const { name } = JSON.parse(init.body as string).params;
+      return new Response(JSON.stringify({ result: { structuredContent: { search_id: 7, pricing_id: 'p', room_options: [{ rate_id: 'r', room_name: 'Doble', price: 95, currency: 'EUR' }], cart_id: 'c', checkout_url: 'https://lastminute.com.malo.es/x', ok: name } } }));
+    });
+    await expect(bookHotel(list[0]!)).rejects.toThrow(/ya no tiene/);
+  });
+  it('avisa de otras fechas solo si se ahorra de verdad', () => {
+    expect([worthMoving(100, 91), worthMoving(100, 90), worthMoving(600, 575), worthMoving(600, 570)]).toEqual([false, true, false, true]);
   });
   it('el tope no se pasa: cuenta lo tuyo, lo ya elegido y los gastos', () => {
     const item = (p: Partial<Item>): Item => ({ id: 'i', tripId: 't', kind: 'otro', title: '', status: 'idea', auto: true, createdAt: 0, ...p });
@@ -651,12 +723,12 @@ describe('actividades', () => {
     expect(r.map((p) => p.date)).toEqual(['d1', 'd2', 'd3']);
     expect(new Set(r.map((p) => p.tour.id)).size).toBe(3);
     expect(r[0]!.time >= '15:00' && r[2]!.end <= '14:00').toBe(true);
-    // Los dos paseos por el centro no salen juntos habiendo otra cosa.
-    expect(r.filter((p) => p.tour.id.startsWith('centro'))).toHaveLength(1);
+    // Antes que repetir paseo, algo de precio parecido; pero no se paga el doble por variar.
+    expect(r.map((p) => p.tour.id).sort()).toEqual(['barca', 'centro', 'centro2']);
     expect(pickTours(tours, [day('d9')])).toEqual([]);
     const temas = ['misterios', 'arte urbano', 'guerra civil', 'bici'].map((x, n) => tour(`f${n}`, `Free tour ${x}`, { d1: at('10:00'), d2: at('10:00'), d3: at('10:00'), d4: at('10:00') }));
     const mix = pickTours([...temas, tour('show', 'Espectáculo de flamenco', { d1: at('20:00'), d2: at('20:00'), d3: at('20:00'), d4: at('20:00') }, { price: 16 })], ['d1', 'd2', 'd3', 'd4'].map((d) => day(d)));
-    expect(mix.filter((p) => !p.tour.free)).toHaveLength(1);
+    expect(mix.filter((p) => !p.tour.free)).toHaveLength(0);
     // Cuenta lo que vale ese día, no el «desde».
     const dear = [tour('a', 'Paseo en barca', { d1: [{ time: '10:00', price: 24 }] }, { price: 9 }), tour('b', 'Cata de vinos', { d1: [{ time: '10:00', price: 14 }] }, { price: 14 })];
     expect(pickTours(dear, [day('d1')])[0]!.tour.id).toBe('b');

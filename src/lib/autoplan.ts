@@ -175,8 +175,20 @@ export function flightItems(trip: Trip, f: Flight): Item[] {
     });
   const price = { price: f.price, currency: f.currency, rate: f.rate };
   const total = `Precio de ${f.seller ?? 'Kiwi.com'} para ${people(trip.travellers)}${f.back ? ', ida y vuelta' : ''}, visto el ${dayShort(today())}`;
+  if (f.apart && f.back) {
+    // Dos billetes sueltos: cada uno lleva su precio y su enlace.
+    const b = f.apart;
+    const each = (who: string) => `Billete suelto en ${who} para ${people(trip.travellers)}, visto el ${dayShort(today())}`;
+    return [
+      one(f.out, { price: goPart(f), currency: f.currency, rate: f.rate, notes: [note(f.out), leftText(trip, f.out), each(b.first)].filter(Boolean).join('\n') }),
+      one(f.back, { price: b.price, currency: b.currency, rate: b.rate, link: b.link, notes: `${note(f.back)}\n${each(b.seller)}` }),
+      ...hopItems(trip, f),
+    ];
+  }
   return [one(f.out, { ...price, notes: [note(f.out), leftText(trip, f.out), total].filter(Boolean).join('\n') }), ...(f.back ? [one(f.back, { notes: `${note(f.back)}\nEl precio está en la ida` })] : []), ...hopItems(trip, f)];
 }
+/** De dos billetes sueltos, lo que cuesta el de ida, en su moneda. */
+export const goPart = (f: Flight) => Math.round((f.price - (f.apart!.price * f.apart!.rate) / f.rate) * 100) / 100;
 const AIRPORT = 'aeropuerto de ';
 const drive = (km: number) => Math.round((km / 70) * 60);
 /** Los traslados largos van al plan con su precio: sin ellos, un vuelo barato desde lejos parecería más barato de lo que es. */
@@ -256,7 +268,8 @@ const stayItems = (trip: Trip, s: Stay): Item[] => {
 export const stayItem = (trip: Trip, s: Stay): Item =>
   row(trip, {
     kind: 'alojamiento', title: s.name, place: s.area ? `${s.name}, ${s.area}` : s.name, lat: s.lat, lon: s.lon, date: s.from, endDate: s.to,
-    price: s.price, currency: s.currency, rate: s.rate, link: s.link, notes: `${stayNote(s)}\nPrecio de ${s.seller} en trivago, visto el ${dayShort(today())}`,
+    price: s.price, currency: s.currency, rate: s.rate, link: s.link || undefined,
+    notes: [stayNote(s), s.room, `Precio de ${s.seller}${s.book ? '' : ' en trivago'}, visto el ${dayShort(today())}`, s.book && 'Se reserva desde Preparar'].filter(Boolean).join('\n'),
   });
 
 /** Cambia lo que puso la búsqueda anterior. Lo reservado o editado a mano ya no lleva la marca y no se toca. */
@@ -607,6 +620,18 @@ export function shown(flights: Flight[]): Flight[] {
 }
 
 /** Busca cómo llegar y elige, sin tocar el plan. */
+/** Lo que puede fallar la estimación de un traslado largo: por menos que eso no se manda a nadie a otro aeropuerto. */
+const DOUBT = 0.2;
+/** Euros por persona que tienen que ahorrar dos billetes sueltos para que compense comprar dos veces. */
+const TWICE = 5;
+/** De lo que sale mejor de verdad a lo que peor. Si eso se pasa del tope y otro cabe, va primero el que cabe. */
+export function bestFirst(flights: Flight[], cap?: number, twice = 0): Flight[] {
+  // A igual precio, el que tarde menos.
+  const real = (f: Flight) => cost(f) + hopsCost(f) * (1 + DOUBT) + usualCost(f) + (f.apart ? twice : 0) + total(f) * 1e-4;
+  const list = [...flights].sort((a, b) => real(a) - real(b));
+  const fits = list.findIndex((f) => within(cost(f) + hopsCost(f), cap));
+  return fits > 0 ? [list[fits]!, ...list.filter((_, i) => i !== fits)] : list;
+}
 async function lookWays(trip: Trip): Promise<Ways> {
   const none = (state: Step['state'], text: string): Ways => ({ none: { state, text }, flights: [], rides: [] });
   const from = await startPoint(trip);
@@ -625,9 +650,7 @@ async function lookWays(trip: Trip): Promise<Ways> {
       const both = await sides(from, { lat: trip.lat!, lon: trip.lon! }, trip.origin, trip.airport);
       const list = await findCheapest(q, both);
       const full = await Promise.all(list.map(async (f) => afar(trip, { ...f, hops: await flightHops(trip, f, from.name, both, euros) })));
-      // A igual precio, el que tarde menos.
-      const real = (f: Flight) => cost(f) + hopsCost(f) + usualCost(f) + total(f) * 1e-4;
-      return full.sort((a, b) => real(a) - real(b));
+      return bestFirst(full, cap, TWICE * trip.travellers * euros);
     }
     const list = await findFlights({ ...q, from: trip.origin, to: await airportsFor(trip.airport, trip.lat!, trip.lon!), level: trip.level, cap });
     return Promise.all(list.map((f) => afar(trip, f)));
@@ -697,7 +720,7 @@ export function stayQuery(trip: Trip, from: string, to: string, paid?: number, g
   // Lo más barato se busca sin tope y luego se mira si cabe: así, si no cabe, se puede decir cuánto falta.
   const cap = trip.level === 'barato' ? undefined : stayCap(trip, paid, n);
   return {
-    ...(trip.level === 'barato' ? { name: trip.destination, gate } : {}),
+    ...(trip.level === 'barato' ? { name: trip.destination, port: trip.airport, gate } : {}),
     lat: trip.lat!, lon: trip.lon!, from, to, nights: n, adults: trip.travellers, level: trip.level, currency: trip.currency,
     cap: cap === undefined ? undefined : Math.max(cap, 1),
   };
@@ -738,7 +761,7 @@ async function stayStep(trip: Trip, memo?: StayMemo): Promise<{ step: Step; stay
   const { list, over } = await findStays(stayQuery(trip, gap.from, gap.to, paidFor(items), await landing(trip, items)), memo);
   if (!list.length) {
     await replace(trip, SLEEPING, []);
-    return none('falta', 'trivago no tiene nada para esas fechas');
+    return none('falta', trip.level === 'barato' ? 'No encuentro camas para esas fechas' : 'trivago no tiene nada para esas fechas');
   }
   // Si el vuelo deja lejos, entre las opciones siempre hay alguna junto al aeropuerto.
   const some = list.slice(0, 6);
@@ -829,6 +852,8 @@ export function missingData(t: Trip, base = false): string[] {
 export async function planTrip(tripId: string): Promise<void> {
   if (running.has(tripId)) return;
   const steps = { ...WAIT };
+  if ((await get('trips', tripId))?.level === 'barato') steps.alojamiento = { state: 'busca', text: 'Buscando la cama más barata en trivago y lastminute.com' };
+  if (running.has(tripId)) return;
   running.set(tripId, steps);
   const set = (id: StepId, s: Step) => {
     steps[id] = s;

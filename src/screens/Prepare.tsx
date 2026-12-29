@@ -1,15 +1,18 @@
 import { ArrowUpRight, Bus, CalendarDays, Car, Check, ChevronRight, CircleAlert, FileCheck, Luggage, Mountain, Plane, Play, Plus, RefreshCw, Sparkles, Ticket, TrainFront, UtensilsCrossed } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { addHike, addTour, addWild, arrivals, bedCost, chooseFlight, chooseRide, chooseStay, goCap, hopsCost, hopText, isSeeking, leftText, markBooked, missingData, planTrip, progressOf, roomFor, searchKey, seekHikes, startPoint, stayNote, within, type Arrival } from '../lib/autoplan';
+import { addHike, addTour, addWild, arrivals, bedCost, chooseFlight, chooseRide, chooseStay, goCap, goPart, hopsCost, hopText, isSeeking, leftText, markBooked, missingData, planTrip, progressOf, roomFor, searchKey, seekHikes, startPoint, stayNote, within, type Arrival } from '../lib/autoplan';
 import { money, summarize } from '../lib/budget';
 import { dayShort, daysBetween, eachDay, localISO, today } from '../lib/dates';
 import { get, ofTrip, put, useLive, useSettings } from '../lib/db';
 import { cityOf, drivingRoute, rome2rio, sharedRide, tiktokQuery, tiktokUrl, youtubeQuery, youtubeUrl } from '../lib/links';
 import { hikeText, hikeTitle } from '../lib/outdoors';
+import { otherDates, worthMoving } from '../lib/calendar';
+import { bookHotel } from '../lib/hotels';
 import { TIP, tourCost } from '../lib/tours';
 import type { Flight, Hike, Hop, Item, Kind, Leg, Ride, Search, Sight, Stay, Step, StepId, Tour, Trip, Way } from '../lib/types';
 import { reloadVideos } from '../lib/videos';
 import { go, KindIcon, Seg, toast } from '../ui/base';
+import { NONE_NEAR, OtherButton } from '../ui/Dates';
 import { draft } from './Agents';
 
 /* Preparar: se apunta lo que se quiere hacer y la app busca cómo llegar, dónde dormir y qué ver, y rellena el plan. */
@@ -79,6 +82,9 @@ export function PrepareTab({ trip, onEditTrip }: { trip: Trip; onEditTrip: () =>
   const stale = !!s && !run && s.key !== searchKey({ ...trip, wishes: text });
   const steps = run ?? s?.steps;
   const beds = roomFor(trip, items, expenses, 'dormir');
+  const bed = s?.stays.find((h) => h.id === s.stay);
+  // Buscando lo más barato, se explica por qué la elegida no es la de precio más bajo.
+  const lowerBed = bed && bed === s?.stays[0] && trip.level === 'barato' ? s.stays.filter((h) => cost(h) < cost(bed) - 0.5).sort((a, b) => cost(a) - cost(b))[0] : undefined;
 
   return (
     <>
@@ -130,6 +136,7 @@ export function PrepareTab({ trip, onEditTrip }: { trip: Trip; onEditTrip: () =>
       {s && !run && (
         <>
           <Totals trip={trip} items={items} expenses={expenses} />
+          {trip.level === 'barato' && !stale && <Nearby trip={trip} s={s} items={items} />}
           <Part trip={trip} kind="vuelo" match={(i) => i.kind === 'vuelo' || !!i.leg || (i.kind === 'transporte' && !i.hop && i.date === trip.start)} title="Cómo llegar" step={s.steps.vuelo} items={items} view="vuelos" dear={s.way || !s.flights.length && !s.rides?.length ? undefined : onEditTrip}>
             <Going trip={trip} s={s} room={roomFor(trip, items, expenses, 'llegar')} />
           </Part>
@@ -138,8 +145,16 @@ export function PrepareTab({ trip, onEditTrip }: { trip: Trip; onEditTrip: () =>
               list={s.stays}
               chosen={s.stay}
               row={(h, on) => <StayRow key={h.id} h={h} trip={trip} main={on} over={overBy(bedCost(h), beds)} onPick={on ? undefined : () => pick(chooseStay(trip.id, h.id))} />}
-              book={(h) => <Book link={h.link} where={`${h.seller} en trivago`} onBooked={() => void markBooked(trip.id, 'alojamiento')} />}
+              book={(h) => {
+                const booked = () => void markBooked(trip.id, 'alojamiento');
+                return h.book ? <BookHotel key={h.id} h={h} trip={trip} onBooked={booked} /> : <Book link={h.link} where={`${h.seller} en trivago`} onBooked={booked} />;
+              }}
             />
+            {lowerBed && (
+              <p className="muted small" style={{ marginTop: 10 }}>
+                Hay una cama por {money(cost(lowerBed), trip.currency, 0)}, pero está a {Math.round(lowerBed.km)} km y lo que ahorras se va en transporte. Está en «Cambiar por otra opción».
+              </p>
+            )}
           </Part>
           {trip.level === 'barato' && trip.start && <Doing trip={trip} tours={s.tours} items={items} room={roomFor(trip, items, expenses, 'hacer')} onSearch={start} />}
           <Videos trip={trip} s={s} connected={!!settings?.youtubeKey} />
@@ -225,6 +240,41 @@ function Totals({ trip, items, expenses }: { trip: Trip; items: Item[]; expenses
       )}
     </section>
   );
+}
+
+/** Si el mismo viaje sale bastante más barato unos días antes o después. Solo si aún no hay nada comprado ni apuntado para un día. */
+function Nearby({ trip, s, items }: { trip: Trip; s: Search; items: Item[] }) {
+  const total = items.filter((i) => i.auto && (i.kind === 'vuelo' || i.kind === 'alojamiento' || i.leg || i.hop)).reduce((n, i) => n + (i.price ?? 0) * (i.rate ?? 1), 0);
+  const free = !!s.way && !!s.stay && !!trip.start && trip.start > today() && !items.some((i) => !i.auto && i.date);
+  const [looking, setLooking] = useState(false);
+  useEffect(() => {
+    // Con precios de hace días la comparación engañaría.
+    if (!free || s.other !== undefined || Date.now() - s.at > 3600000) return;
+    let live = true;
+    setLooking(true);
+    otherDates(trip, total)
+      .then(async (x) => {
+        const cur = await get('searches', trip.id);
+        if (x !== undefined && cur?.at === s.at) await put('searches', { ...cur, other: x && { start: x.start, end: x.end, total: x.total } });
+      })
+      .catch(() => undefined)
+      .finally(() => live && setLooking(false));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [free, s.at, s.other === undefined]);
+  if (!free) return null;
+  const { other } = s;
+  if (other === undefined) return looking ? <p className="muted small" style={{ marginTop: 10 }}>Mirando si unos días antes o después sale más barato…</p> : null;
+  if (!other || !worthMoving(total, other.total)) return <p className="muted small" style={{ marginTop: 10 }}>{NONE_NEAR}</p>;
+  const move = async () => {
+    const cur = await get('trips', trip.id);
+    if (!cur) return;
+    await put('trips', { ...cur, start: other.start, end: other.end });
+    void planTrip(trip.id);
+  };
+  return <OtherButton other={other} save={total - other.total} currency={trip.currency} onUse={() => void move()} />;
 }
 
 /** Un apartado del resultado. Si lo del plan ya se reservó o se cambió a mano, deja de ofrecer opciones. */
@@ -314,7 +364,10 @@ function Going({ trip, s, room }: { trip: Trip; s: Search; /** Lo que queda del 
       )}
       {way === 'avion' && flight && lower && (
         <p className="muted small" style={{ margin: '10px 0' }}>
-          Hay un billete de {money(cost(lower), trip.currency, 0)}, pero con lo que cuesta ir a sus aeropuertos saldría por más. Está en «Cambiar por otra opción».
+          {lower.apart && !hopsCost(lower)
+            ? `Comprando la ida y la vuelta por separado serían ${money(cost(lower), trip.currency, 0)}: poco ahorro para dos compras.`
+            : `Hay un billete de ${money(cost(lower), trip.currency, 0)}, pero con lo que cuesta ir a sus aeropuertos saldría por más.`}{' '}
+          Está en «Cambiar por otra opción».
         </p>
       )}
       {less && (
@@ -329,7 +382,10 @@ function Going({ trip, s, room }: { trip: Trip; s: Search; /** Lo que queda del 
           list={s.flights}
           chosen={s.flight}
           row={(f, on) => <FlightRow key={f.id} f={f} trip={trip} main={on} over={overBy(cost(f) + hopsCost(f), room)} onPick={on ? undefined : () => pick(chooseFlight(trip.id, f.id))} />}
-          book={(f) => <Book link={f.link} where={f.seller ?? 'Kiwi.com'} onBooked={() => void markBooked(trip.id, 'llegar')} />}
+          book={(f) => {
+            const booked = () => void markBooked(trip.id, 'llegar');
+            return f.apart ? <BookApart f={f} trip={trip} onBooked={booked} /> : <Book link={f.link} where={f.seller ?? 'Kiwi.com'} onBooked={booked} />;
+          }}
         />
       ) : (
         <Options
@@ -705,6 +761,68 @@ function Book({ link, where, label = 'Ver y reservar', done = 'Ya lo he reservad
   );
 }
 
+/** Dos billetes sueltos: dos compras. */
+function BookApart({ f, trip, onBooked }: { f: Flight; trip: Trip; onBooked: () => void }) {
+  const b = f.apart!;
+  return (
+    <>
+      <div className="row-btns">
+        <a className="btn primary sm" href={f.link} target="_blank" rel="noopener noreferrer" aria-label={`Comprar la ida en ${b.first}`}>
+          Comprar la ida <ArrowUpRight size={16} />
+        </a>
+        <a className="btn primary sm" href={b.link} target="_blank" rel="noopener noreferrer" aria-label={`Comprar la vuelta en ${b.seller}`}>
+          Comprar la vuelta <ArrowUpRight size={16} />
+        </a>
+        <button type="button" className="btn sm" onClick={onBooked}>
+          Ya los he comprado
+        </button>
+      </div>
+      <p className="muted small" style={{ marginTop: 8 }}>
+        Son dos compras{trip.travellers > 1 ? ' para todos' : ''}: mira que las dos sigan a este precio antes de pagar la primera. Si te cancelan una, la otra no se devuelve.
+      </p>
+    </>
+  );
+}
+/**
+ * lastminute.com no da enlaces a un hotel: hay que pedirle que prepare la reserva. Va en dos toques porque el iPhone no deja abrir
+ * una página si se ha tardado en tenerla lista.
+ */
+function BookHotel({ h, trip, onBooked }: { h: Stay; trip: Trip; onBooked: () => void }) {
+  const [at, set] = useState<{ busy?: boolean; url?: string; price?: number; error?: string }>({});
+  const ask = () => {
+    set({ busy: true });
+    bookHotel(h).then(set, (e: unknown) => set({ error: e instanceof Error ? e.message : 'No se ha podido preparar' }));
+  };
+  const now = at.price !== undefined && Math.abs(at.price - h.price) > 0.5 ? at.price : undefined;
+  return (
+    <>
+      <div className="row-btns">
+        {at.url ? (
+          <a className="btn primary sm" href={at.url} target="_blank" rel="noopener noreferrer">
+            Reservar en lastminute.com <ArrowUpRight size={16} />
+          </a>
+        ) : (
+          <button type="button" className="btn primary sm" disabled={at.busy} onClick={ask}>
+            {at.busy ? 'Preparando la reserva…' : 'Preparar la reserva'}
+          </button>
+        )}
+        <button type="button" className="btn sm" onClick={onBooked}>
+          Ya lo he reservado
+        </button>
+      </div>
+      <p className={at.error || now ? 'warned small' : 'muted small'} style={{ marginTop: 8 }} role="status">
+        {at.error
+          ? `${at.error}.`
+          : now
+            ? `Ojo: ahora cuesta ${money(now * h.rate, trip.currency)}.`
+            : at.url
+              ? 'Lista, al mismo precio. Se abre la página de pago con todo puesto.'
+              : 'Es de lastminute.com. Al prepararla compruebo que sigue libre y a qué precio. No se paga nada todavía.'}
+      </p>
+    </>
+  );
+}
+
 const legText = (l: Leg) => {
   const late = daysBetween(l.dep.slice(0, 10), l.arr.slice(0, 10));
   return `${l.from} ${l.dep.slice(11)} → ${l.to} ${l.arr.slice(11)}${late ? ` (+${late})` : ''}`;
@@ -743,7 +861,9 @@ function FlightRow({ f, trip, main, over, onPick }: { f: Flight; trip: Trip; mai
             {legMore(l)}
           </small>
         ))}
-        {!main && f.seller && <small>En {f.seller}</small>}
+        {f.apart
+          ? <small>Dos billetes sueltos: ida {money(goPart(f) * f.rate, trip.currency, 0)} en {f.apart.first} y vuelta {money(f.apart.price * f.apart.rate, trip.currency, 0)} en {f.apart.seller}</small>
+          : !main && f.seller && <small>En {f.seller}</small>}
         {main && <small>{f.bags.hold ? 'Con maleta facturada' : f.bags.cabin ? 'Con maleta de cabina' : 'Solo bolso pequeño incluido'}</small>}
         <Extras o={f} trip={trip} over={main ? undefined : over} />
       </span>
@@ -760,6 +880,7 @@ function StayRow({ h, trip, main, over, onPick }: { h: Stay; trip: Trip; main: b
       <span className="what">
         <b>{h.name}</b>
         <small>{main ? stayNote(h) : [h.score > 0 && `${h.score.toLocaleString('es')}/10`, h.stars > 0 && `${h.stars}★`].filter(Boolean).join(' · ')}</small>
+        {main && h.room && <small>{h.room}</small>}
         {h.rooms && <small>{h.rooms === 1 ? '1 habitación' : `${h.rooms} habitaciones`} para {trip.travellers}</small>}
         <small>A {h.km < 10 ? h.km.toLocaleString('es', { maximumFractionDigits: 1 }) : Math.round(h.km)} km {h.near || h.extra ? `de ${trip.destination.split(',')[0]}${h.near ? `, cerca del aeropuerto ${h.near}` : ''}` : 'del centro'}</small>
         {h.extra && <small className="warned">Ir y venir cada día: unos {money(h.extra, trip.currency, 0)} más.</small>}

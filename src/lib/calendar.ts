@@ -1,8 +1,10 @@
 import { airport, distanceKm } from './airports';
 import { NetError, rate } from './api';
-import { priceKey, startPoint, stayQuery } from './autoplan';
+import { priceKey, quoteTrip, startPoint, stayQuery } from './autoplan';
 import { addDays, daysBetween, eachDay, today } from './dates';
-import { airportsFor, callTool, dmy, findStays, KIWI, type StayMemo } from './prices';
+import { roughStay } from './hotels';
+import { callTool, KIWI } from './mcp';
+import { airportsFor, dmy, findStays, type StayMemo } from './prices';
 import { hopCost, sides, USUAL } from './reach';
 import type { Trip } from './types';
 
@@ -174,12 +176,15 @@ export function joinPrices(weeks: Week[], fly: Record<string, number> | undefine
   if (!fly) for (const w of list) if (w.price) for (const d of eachDay(w.from, w.to)) price[d] = w.price;
   return { grade: gradeOf(price), price, weeks: list, covers: !fly ? 'dormir' : known.length ? 'todo' : 'vuelo', source: [fly && 'Kiwi.com', known.length && 'trivago'].filter(Boolean).join(' y ') };
 }
+/** Si para ese viaje tiene sentido mirar vuelos. */
+async function flown({ origin, airport: to, by, lat, lon }: Trip): Promise<boolean> {
+  const home = await airport(origin);
+  return !!home && !!to && to !== origin && (!by || by === 'avion') && distanceKm(home.lat, home.lon, lat!, lon!) >= 150;
+}
 async function ask(q: DateQuery, month: string, onPart?: (p: MonthPrices) => void): Promise<MonthPrices> {
   const weeks = weeksOf(month);
   if (!weeks.length) throw new NetError('Ese mes ya ha pasado');
-  const { origin, airport: to, by, lat, lon } = q.trip;
-  const home = await airport(origin);
-  const flies = home && to && to !== origin && (!by || by === 'avion') && distanceKm(home.lat, home.lon, lat!, lon!) >= 150;
+  const flies = await flown(q.trip);
   let failure: unknown;
   // El alojamiento tarda más, y los días caros van aparte: mientras, se enseña lo que ya se sabe.
   const soon = (p: Record<string, number>) => onPart?.({ ...joinPrices(weeks, p, []), partial: true });
@@ -205,5 +210,62 @@ export function monthPrices(q: DateQuery, month: string, onPart?: (p: MonthPrice
   const got = ask(q, month, onPart);
   memo.set(key, { at: Date.now(), got });
   got.catch(() => memo.delete(key));
+  return got;
+}
+
+/* ---------- Las mismas noches, otros días ---------- */
+
+export interface OtherDates {
+  start: string;
+  end: string;
+  total: number;
+  /** Lo que se ahorra, en la moneda del viaje. */
+  save: number;
+}
+/** Días que se puede adelantar o retrasar el viaje al buscar unas fechas más baratas. */
+const MOVE = 3;
+/** Por menos de esto no merece la pena cambiar los planes. */
+export const worthMoving = (was: number, now: number) => was - now >= Math.max(10, was * 0.05);
+
+/**
+ * Lo más barato de verdad casi siempre es salir otro día. Se estiman los tres días antes y después, con las mismas noches, y los
+ * dos mejores se buscan enteros: lo que se ofrece es el precio que saldrá, no una estimación.
+ */
+async function lookOther(trip: Trip, total?: number): Promise<OtherDates | null | undefined> {
+  const nights = daysBetween(trip.start!, trip.end!);
+  const days = eachDay(addDays(trip.start!, -MOVE), addDays(trip.start!, MOVE)).filter((d) => d > today() || d === trip.start);
+  const flies = await flown(trip);
+  const [base, fly, ...beds] = await Promise.all([
+    total ?? quoteTrip(trip).then((q) => (q.go === undefined || q.stay === undefined ? undefined : q.total)),
+    flies ? flightDays({ trip, nights }, days[0]!, days[days.length - 1]!, () => undefined).catch(() => undefined) : undefined,
+    ...days.map((d) => roughStay({ name: trip.destination, port: trip.airport, from: d, to: addDays(d, nights), adults: trip.travellers }, Math.min(6, Math.ceil(trip.travellers / 2))).catch(() => undefined)),
+  ]);
+  if (!base || (flies && !fly)) return undefined;
+  const euros = await rate('EUR', trip.currency).catch(() => 1);
+  const guess = new Map(days.flatMap((d, i) => {
+    const [way, bed] = [flies ? fly![d] : 0, beds[i]];
+    return way === undefined || bed === undefined ? [] : [[d, way + bed * euros] as const];
+  }));
+  if (guess.size < 2) return undefined;
+  const now = guess.get(trip.start!) ?? base;
+  const good = [...guess].filter(([d, n]) => d !== trip.start && worthMoving(now, n)).sort((a, b) => a[1] - b[1]).slice(0, 2);
+  const sure = await Promise.all(good.map(async ([start]) => {
+    const end = addDays(start, nights);
+    const q = await quoteTrip({ ...trip, start, end }).catch(() => undefined);
+    return q?.go !== undefined && q.stay !== undefined && worthMoving(base, q.total) ? [{ start, end, total: q.total, save: base - q.total }] : [];
+  }));
+  return sure.flat().sort((a, b) => a.total - b.total)[0] ?? null;
+}
+const others = new Map<string, { at: number; got: Promise<OtherDates | null | undefined> }>();
+/** Solo buscando lo más barato, con el viaje entero por delante. `null`: se ha mirado y no hay nada mejor. `total`: lo que cuesta el viaje, si ya se sabe. */
+export function otherDates(trip: Trip, total?: number): Promise<OtherDates | null | undefined> {
+  if (trip.level !== 'barato' || !trip.start || !trip.end || trip.end <= trip.start || trip.start <= today() || trip.lat === undefined) return Promise.resolve(undefined);
+  const key = priceKey(trip);
+  const had = others.get(key);
+  if (had && Date.now() - had.at < 600000) return had.got;
+  const got = lookOther(trip, total);
+  others.set(key, { at: Date.now(), got });
+  // Lo que no se ha podido mirar se intenta otra vez.
+  got.then((x) => x === undefined && others.delete(key), () => others.delete(key));
   return got;
 }

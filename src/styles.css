@@ -434,6 +434,8 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 .hint { width: 100%; display: flex; align-items: center; gap: 12px; padding: 10px 14px; min-height: 48px; border-radius: var(--r); background: var(--soft); font-size: 15px; text-decoration: none; }
 .hint > span:nth-child(2) { flex: 1; min-width: 0; }
 .hint svg { color: var(--ink-2); flex: none; }
+.hint.cheaper { margin-top: 10px; text-align: left; }
+.hint.cheaper small { display: block; margin-top: 2px; font-size: 13px; color: var(--ink-2); }
 .day { scroll-margin-top: 70px; }
 .day + .day { margin-top: 26px; }
 .day-head { display: flex; align-items: center; gap: 8px; min-height: 40px; }

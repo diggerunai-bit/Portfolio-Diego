@@ -1,7 +1,7 @@
 import { distanceKm, fold } from './airports';
 import { rate } from './api';
 import { addDays, daysBetween } from './dates';
-import { callTool } from './prices';
+import { callTool } from './mcp';
 import type { Tour, TourSlot } from './types';
 
 /**
@@ -91,6 +91,8 @@ export function fits(t: Tour, d: TourDay): { time: string; end: string; slot?: T
 }
 
 /** Una actividad para cada día que se pueda, empezando por los días con menos donde elegir y sin repetir tema. Entre todas no pasan de lo que quede. */
+/** Repetir tema cansa, pero esto solo se usa buscando lo más barato: por variar se pagan, como mucho, estos euros de más. */
+const SAME = 8;
 export function pickTours(tours: Tour[], days: TourDay[], spend: { people: number; left?: number } = { people: 1 }): TourPick[] {
   let money = spend.left ?? Infinity;
   const left = days.map((d) => ({ d, n: tours.filter((t) => fits(t, d)).length })).filter((x) => x.n).sort((a, b) => a.n - b.n);
@@ -103,10 +105,8 @@ export function pickTours(tours: Tour[], days: TourDay[], spend: { people: numbe
       const at = used.has(tour.id) ? undefined : fits(tour, d);
       if (!at || tourCost(tour, spend.people, at.slot) > money) continue;
       const other = (at.slot?.es ?? !tour.foreign) ? 0 : 8;
-      // Tampoco apetece un paseo guiado cada día: poco a poco compensa pagar algo por cambiar.
-      const walks = tour.free ? 6 * out.filter((p) => p.tour.free).length : 0;
       // El precio de ese día manda sobre el «desde».
-      const score = tourScore({ ...tour, price: at.slot?.price ?? tour.price }) + other + walks + 15 * (themes.get(themeOf(tour.title)) ?? 0);
+      const score = tourScore({ ...tour, price: at.slot?.price ?? tour.price }) + other + (themes.has(themeOf(tour.title)) ? SAME : 0);
       if (!best || score < best.score) best = { score, pick: { tour, date: d.date, ...at } };
     }
     if (!best) continue;

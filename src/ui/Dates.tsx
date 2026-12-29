@@ -2,7 +2,7 @@ import { CalendarDays, ChevronLeft, ChevronRight, Minus, Plus } from 'lucide-rea
 import { useEffect, useState } from 'react';
 import { priceKey, quoteTrip, type Quote } from '../lib/autoplan';
 import { LEVEL_LABEL, money } from '../lib/budget';
-import { cheapestDay, monthPrices, nextMonth, type DateQuery, type Grade, type MonthPrices } from '../lib/calendar';
+import { cheapestDay, monthPrices, nextMonth, otherDates, type DateQuery, type Grade, type MonthPrices, type OtherDates } from '../lib/calendar';
 import { addDays, cap, dayLong, dayShort, daysBetween, eachDay, rangeLabel, today, weekday } from '../lib/dates';
 import { NetError } from '../lib/api';
 import type { Trip, Way } from '../lib/types';
@@ -84,6 +84,47 @@ function QuoteText({ trip }: { trip: Trip | undefined }) {
   );
 }
 
+/** Con lo más barato posible, si moviendo el viaje unos días se ahorra de verdad. */
+function useOther(trip: Trip): { asked: boolean; done: boolean; other?: OtherDates | null } {
+  const key = trip.level === 'barato' && trip.start && trip.start > today() && trip.end! > trip.start ? priceKey(trip) : undefined;
+  const [got, set] = useState<{ key: string; other?: OtherDates | null }>();
+  useEffect(() => {
+    if (!key) return;
+    let live = true;
+    const t = setTimeout(() => {
+      // Primero el precio de esos días, que es lo que se está esperando.
+      quoteTrip(trip).then((q) => (live && q.go !== undefined && q.stay !== undefined ? otherDates(trip, q.total) : undefined)).then(
+        (other) => live && set({ key, other }),
+        () => live && set({ key }),
+      );
+    }, 700);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return { asked: !!key, done: got?.key === key, other: got?.key === key ? got?.other : undefined };
+}
+function Cheaper({ trip, onUse }: { trip: Trip; onUse: (r: Range) => void }) {
+  const { asked, done, other } = useOther(trip);
+  if (!asked) return null;
+  if (!done) return <span className="field-hint">Mirando si unos días antes o después sale más barato…</span>;
+  if (other) return <OtherButton other={other} save={other.save} currency={trip.currency} onUse={() => onUse({ start: other.start, end: other.end })} />;
+  return other === null ? <span className="field-hint">{NONE_NEAR}</span> : null;
+}
+export const NONE_NEAR = 'He mirado tres días antes y después: no sale más barato.';
+export const OtherButton = ({ other, save, currency, onUse }: { other: Pick<OtherDates, 'start' | 'end' | 'total'>; save: number; currency: string; onUse: () => void }) => (
+  <button type="button" className="hint cheaper" onClick={onUse}>
+    <CalendarDays size={19} />
+    <span>
+      <b>{money(save, currency, 0)} menos</b> del {dayShort(other.start)} al {dayShort(other.end)}
+      <small>{money(other.total, currency, 0)} en total, con las mismas noches. Toca para cambiar</small>
+    </span>
+    <ChevronRight size={18} />
+  </button>
+);
+
 /** Botón con las fechas del viaje. Abre un calendario que dice qué días y semanas sale más barato. */
 export function DatesField({ trip, ready, missing, onChange }: { trip: Trip; /** Ya se sabe dónde está el destino. */ ready: boolean; missing?: string; onChange: (r: Range) => void }) {
   const [open, setOpen] = useState(false);
@@ -105,6 +146,7 @@ export function DatesField({ trip, ready, missing, onChange }: { trip: Trip; /**
           <QuoteText trip={trip} />
         </span>
       )}
+      {picked && ready && !open && <Cheaper trip={trip} onUse={onChange} />}
       {open && <DatesSheet trip={trip} ready={ready} missing={missing} onClose={() => setOpen(false)} onChange={(r) => (setPicked(!!r.start), onChange(r))} />}
     </div>
   );

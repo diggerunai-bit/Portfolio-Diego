@@ -56,12 +56,11 @@ export function reach(at: Point, max: number, own: string): Promise<Reach> {
     const url = `${TABLE}/${[at, ...near].map((p) => `${p.lon.toFixed(4)},${p.lat.toFixed(4)}`).join(';')}?sources=0&annotations=duration,distance`;
     const country = (await nearestAirport(at.lat, at.lon))?.country;
     let found: [string, number][] | undefined;
-    try {
-      const r = near.length ? await fetch(url, { signal: AbortSignal.timeout(6000) }) : undefined;
-      const t = r?.ok ? ((await r.json()) as Table) : undefined;
+    // Sin respuesta, un segundo intento; y si tampoco, valen los de alrededor, como en los demás niveles.
+    for (let n = 0; n < 2 && near.length && !found; n++) {
+      const r = await fetch(url, { signal: AbortSignal.timeout(6000) }).catch(() => undefined);
+      const t = r?.ok ? ((await r.json().catch(() => undefined)) as Table | undefined) : undefined;
       if (t?.distances) found = byRoad(near, t, max, country);
-    } catch {
-      // Sin respuesta valen los de alrededor, como en los demás niveles.
     }
     if (!found) memo.delete(key);
     found ??= all.filter((x) => x.d < 85).map((x) => [x.a.code, x.d * ROAD]);

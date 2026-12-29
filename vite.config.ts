@@ -9,7 +9,7 @@ const CSP = [
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   "font-src 'self' data:",
-  "img-src 'self' blob: data: https://tile.openstreetmap.org https://upload.wikimedia.org https://thumb.wikimedia.org https://imgcy.trivago.com https://media.guruwalk.com https://cdn.getyourguide.com https://i.ytimg.com",
+  "img-src 'self' blob: data: https://tile.openstreetmap.org https://upload.wikimedia.org https://thumb.wikimedia.org https://imgcy.trivago.com https://hotels.staticroot.com https://media.guruwalk.com https://cdn.getyourguide.com https://i.ytimg.com",
   "media-src 'self' blob:",
   [
     "connect-src 'self' blob:",

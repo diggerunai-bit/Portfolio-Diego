@@ -110,6 +110,8 @@ export interface Flight extends Offer {
   bags: { small: number; cabin: number; hold: number };
   /** Solo buscando lo más barato. */
   hops?: Hop[];
+  /** Son dos billetes sueltos. Esto es la vuelta; `price` y `link` de arriba son el total y la ida. */
+  apart?: { price: number; currency: string; rate: number; link: string; seller: string; /** Quién vende la ida. */ first: string };
 }
 export type Way = 'avion' | 'tren' | 'bus' | 'coche';
 /** Ida y vuelta sin avión. */
@@ -162,6 +164,10 @@ export interface Stay extends Offer {
   rooms?: number;
   /** Aeropuerto junto al que está, si no es en el destino. */
   near?: string;
+  /** Qué habitación es, cuando el buscador lo dice. */
+  room?: string;
+  /** Sin enlace directo: la reserva se prepara en lastminute.com cuando se pide. */
+  book?: { place: string; hotel: number; guests: string };
   /** Lo que costaría, más o menos, ir y venir al destino por dormir lejos. En la moneda del viaje. */
   extra?: number;
 }
@@ -246,6 +252,8 @@ export interface Search {
   videos?: Video[];
   videosAt?: number;
   videoError?: string;
+  /** Las mismas noches moviendo el viaje unos días, si sale bastante más barato. `null`: se ha mirado y no hay nada mejor. */
+  other?: { start: string; end: string; total: number } | null;
   /** Las rutas no llegaron porque el servidor estaba lleno: se siguen buscando. */
   dry?: boolean;
 }
