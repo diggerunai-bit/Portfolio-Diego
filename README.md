@@ -15,7 +15,11 @@ Si la publicación falla con un aviso sobre reglas del entorno `github-pages`, a
 
 ## Asistentes de IA
 
-Usan la API de Claude con tu propia clave, que se crea en la [consola de Claude](https://platform.claude.com/settings/keys) y se pega en **Ajustes**. Los planes Max, Ultra y Team incluyen [crédito mensual de API](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers): se activa en `claude.ai/settings/billing` vinculando la consola donde está la clave. Con los planes Free y Pro hay que comprar saldo en la consola. Una app externa no puede gastar el uso normal de la suscripción.
+**Sin clave**, Bitácora prepara la pregunta con los datos del viaje y se abre en la app de Claude, donde cuenta como uso normal del plan (Pro incluido). La respuesta se queda en Claude.
+
+**Con clave**, contestan dentro de Bitácora y pueden guardar cosas en el viaje.
+
+Usan la API de Claude con tu clave, que se crea en la [consola de Claude](https://platform.claude.com/settings/keys) y se pega en **Ajustes**. Los planes Max, Ultra y Team incluyen [crédito mensual de API](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers): se activa en `claude.ai/settings/billing` vinculando la consola donde está la clave. Con los planes Free y Pro hay que comprar saldo en la consola. Una app externa no puede gastar el uso normal de la suscripción.
 
 En modo **Automático**, Haiku clasifica cada pregunta y la app usa lo más barato que la resuelva bien (`src/lib/models.ts`):
 

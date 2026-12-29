@@ -253,7 +253,10 @@ function KeyForm({ saved }: { saved?: string }) {
         toast('Asistentes conectados');
       }}
     >
-      <p>Los planes Max, Ultra y Team de Claude incluyen crédito mensual que puedes gastar aquí:</p>
+      <p>
+        Sin clave, los asistentes preparan la pregunta y la abres en la app de Claude, con tu plan. Con una clave contestan aquí dentro y guardan cosas en tu viaje.
+      </p>
+      <p>Los planes Max, Ultra y Team incluyen crédito mensual para la clave:</p>
       <ol>
         <li>
           En el navegador, escribe <b>claude.ai/settings/billing</b>. En «API credits» (créditos de API), vincula tu consola de Claude.
@@ -267,7 +270,7 @@ function KeyForm({ saved }: { saved?: string }) {
         <li>Pégala aquí abajo.</li>
       </ol>
       <p>
-        Los planes Free y Pro no lo incluyen: hay que comprar saldo en la consola. Si dejas apagada la recarga automática, al acabarse el crédito los asistentes se paran y no se cobra nada más.
+        Free y Pro no lo incluyen: hay que comprar saldo en la consola. Si dejas apagada la recarga automática, al acabarse el crédito los asistentes se paran y no se cobra nada más.
       </p>
       <Field label="Clave">
         <input

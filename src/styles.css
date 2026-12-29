@@ -260,7 +260,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 .sheet-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 10px 8px 20px; }
 .sheet-scroll { overflow-y: auto; padding: 6px 20px 20px; overscroll-behavior: contain; }
 .sheet-foot { display: flex; gap: 10px; padding: 12px 20px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
-.sheet-foot .btn { flex: 1; }
+.sheet-foot .btn { flex: 1; padding-inline: 10px; }
 .menu { display: grid; margin: 0 -8px; }
 .menu button, .menu a, .menu label { min-height: 50px; display: flex; align-items: center; gap: 14px; padding: 0 8px; border-radius: var(--r); font-size: 16px; text-decoration: none; cursor: pointer; }
 .menu button:active, .menu a:active { background: var(--press); }
@@ -570,7 +570,8 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 
 .card { background: var(--soft); border-radius: var(--r-lg); padding: 18px; display: grid; gap: 12px; }
 .card p { font-size: 15px; }
-.card ol { font-size: 15px; margin: 0; padding-left: 22px; display: grid; gap: 8px; list-style: decimal; overflow-wrap: anywhere; }
+.handoff { background: var(--soft); border-radius: var(--r); padding: 14px; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.card ol, .steps { font-size: 15px; margin: 0; padding-left: 22px; display: grid; gap: 8px; list-style: decimal; overflow-wrap: anywhere; }
 .card .row-btns .btn:not(.primary) { background: var(--bg); }
 
 /* ---------- Buscar ---------- */

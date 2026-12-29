@@ -1,11 +1,12 @@
-import { ArrowLeft, ArrowUp, ChevronRight, FileText, Globe, KeyRound, Paperclip, Square, Trash2, X } from 'lucide-react';
+import { ArrowLeft, ArrowUp, ChevronRight, Copy, ExternalLink, FileText, Globe, KeyRound, Paperclip, Square, Trash2, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { agent, AGENTS, canImprove, canRetry, dropChat, improve, liveChat, newChat, openChat, retry, send, stopChat, undoAction, type Attachment, type Live } from '../lib/agents';
 import { all, get, put, useLive, useSettings } from '../lib/db';
+import { claudeUrl, handoffText, suggestion } from '../lib/handoff';
 import { shrink } from '../lib/media';
 import { modelName } from '../lib/models';
 import type { AgentId, ChatTurn } from '../lib/types';
-import { Empty, go, Md, toast, TripPicker } from '../ui/base';
+import { Empty, go, Md, Sheet, toast, TripPicker } from '../ui/base';
 import { sortTrips } from './Trips';
 
 /** Pregunta preparada desde otra pantalla. */
@@ -27,11 +28,12 @@ export function Agents({ query }: { query: URLSearchParams }) {
       </header>
       {!settings.apiKey && (
         <div className="card" style={{ marginBottom: 20 }}>
-          <h3>Falta conectar la IA</h3>
-          <p>Los asistentes funcionan con tu clave de Claude, que se guarda solo en este móvil. Los planes Max, Ultra y Team incluyen crédito mensual para esto.</p>
+          <h3>Pregunta con tu plan de Claude</h3>
+          <p>Elige un asistente y escribe. Bitácora prepara la pregunta con los datos de tu viaje y la abres en la app de Claude.</p>
+          <p>Para que contesten aquí dentro y guarden cosas en tu viaje hace falta una clave, que se paga aparte.</p>
           <div className="row-btns">
-            <a className="btn primary" href="#/ajustes?ver=ia">
-              <KeyRound size={17} /> Conectar
+            <a className="btn sm" href="#/ajustes?ver=ia">
+              <KeyRound size={16} /> Conectar una clave
             </a>
           </div>
         </div>
@@ -102,6 +104,7 @@ export function ChatScreen({ id, agentId, tripId }: { id?: string; agentId?: Age
     return t;
   });
   const [files, setFiles] = useState<Attachment[]>([]);
+  const [outside, setOutside] = useState<string>();
   const log = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
 
@@ -136,10 +139,7 @@ export function ChatScreen({ id, agentId, tripId }: { id?: string; agentId?: Age
   const submit = async (value = text) => {
     const t = value.trim() || (files.length ? 'Lee este archivo y dime qué contiene.' : '');
     if (!t || l.busy) return;
-    if (!settings.apiKey) {
-      draft.text = t;
-      return go('/ajustes?ver=ia');
-    }
+    if (!settings.apiKey) return setOutside(t);
     setText('');
     setFiles([]);
     stick.current = true;
@@ -234,10 +234,12 @@ export function ChatScreen({ id, agentId, tripId }: { id?: string; agentId?: Age
           </div>
         )}
         <div className="composer-row">
-          <label className="icon-btn" style={{ cursor: 'pointer' }} aria-label="Adjuntar foto o PDF">
-            <Paperclip size={20} />
-            <input type="file" accept="image/*,application/pdf" multiple className="sr" onChange={(e) => { void attach([...(e.target.files ?? [])]); e.target.value = ''; }} />
-          </label>
+          {settings.apiKey && (
+            <label className="icon-btn" style={{ cursor: 'pointer' }} aria-label="Adjuntar foto o PDF">
+              <Paperclip size={20} />
+              <input type="file" accept="image/*,application/pdf" multiple className="sr" onChange={(e) => { void attach([...(e.target.files ?? [])]); e.target.value = ''; }} />
+            </label>
+          )}
           <textarea aria-label="Mensaje" rows={1} value={text} placeholder={`Pregunta a ${a.name}`} onChange={(e) => setText(e.target.value)} />
           {l.busy ? (
             <button type="button" className="icon-btn solid" aria-label="Detener" onClick={() => stopChat(chat.id)}>
@@ -250,7 +252,57 @@ export function ChatScreen({ id, agentId, tripId }: { id?: string; agentId?: Age
           )}
         </div>
       </form>
+      {outside && <AskClaude agentId={chat.agent} question={outside} tripId={chat.tripId} onClose={() => setOutside(undefined)} />}
     </main>
+  );
+}
+
+function AskClaude({ agentId, question, tripId, onClose }: { agentId: AgentId; question: string; tripId?: string; onClose: () => void }) {
+  const [text, setText] = useState<string>();
+  useEffect(() => {
+    let alive = true;
+    void handoffText(agentId, question, tripId).then((t) => alive && setText(t));
+    return () => {
+      alive = false;
+    };
+  }, [agentId, question, tripId]);
+  if (!text) return null;
+  const tip = suggestion(question);
+  // Se copia siempre: si Claude se abre sin la pregunta escrita, basta con pegarla.
+  const copy = () =>
+    void (navigator.clipboard?.writeText(text) ?? Promise.reject()).then(
+      () => toast('Pregunta copiada'),
+      () => toast('No se pudo copiar. Mantén pulsado el texto para copiarlo.'),
+    );
+  return (
+    <Sheet
+      title="Preguntar en Claude"
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={copy}>
+            <Copy size={17} /> Solo copiar
+          </button>
+          <a className="btn primary" href={claudeUrl(text)} target="_blank" rel="noopener noreferrer" onClick={copy}>
+            Abrir Claude <ExternalLink size={16} aria-hidden />
+          </a>
+        </>
+      }
+    >
+      <ol className="steps">
+        <li>
+          Toca <b>Abrir Claude</b>. La pregunta se copia sola.
+        </li>
+        <li>
+          Si no aparece escrita, mantén pulsado el cuadro de texto y toca <b>Pegar</b>.
+        </li>
+        <li>
+          Para gastar menos en esta, toca el nombre del modelo y elige <b>{tip.model}</b> con esfuerzo <b>{tip.effort}</b>.
+        </li>
+      </ol>
+      <h3 style={{ margin: '20px 0 8px' }}>Lo que se envía</h3>
+      <p className="handoff">{text}</p>
+    </Sheet>
   );
 }
 

@@ -1,6 +1,7 @@
 import { strToU8, zipSync } from 'fflate';
 import type Anthropic from '@anthropic-ai/sdk';
 import { describe, expect, it } from 'vitest';
+import { claudeUrl, suggestion } from './handoff';
 import { better, costOf, DIFFICULTIES, MODELS, ROUTES, sortQuestion } from './models';
 import airportsJson from '../data/airports.json';
 import { parseNumber } from '../ui/base';
@@ -174,5 +175,18 @@ describe('modelo automático', () => {
     expect(costOf('claude-sonnet-5-6', { input_tokens: 1000, cache_read_input_tokens: 10000, output_tokens: 1000 })).toBeCloseTo(0.013, 9);
     expect(costOf('claude-haiku-5-5', { input_tokens: 200_000, output_tokens: 1000 })).toBeCloseTo(0.1025, 9);
     expect(costOf('claude-haiku-5-5', { input_tokens: 0, output_tokens: 0, server_tool_use: { web_search_requests: 3, web_fetch_requests: 0 } })).toBeCloseTo(0.03, 9);
+  });
+});
+
+describe('preguntar en la app de Claude', () => {
+  it('codifica la pregunta y, si es larguísima, abre un chat vacío', () => {
+    const url = claudeUrl('¿Qué veo en Lisboa?\n1 + 1 & más');
+    expect(url).not.toMatch(/[+ ]/);
+    expect(new URL(url).searchParams.get('q')).toBe('¿Qué veo en Lisboa?\n1 + 1 & más');
+    expect(claudeUrl('ñ'.repeat(5000))).toBe('https://claude.ai/new');
+  });
+  it('recomienda Sonnet solo para lo difícil', () => {
+    for (const q of ['Hazme un itinerario día a día', '¿Me llega el presupuesto?', '¿Necesito visado o vacunas?']) expect(suggestion(q).model).toBe('Sonnet');
+    for (const q of ['Frases útiles con pronunciación', 'Planes gratis', '¿En qué zona me alojo?']) expect(suggestion(q).model).toBe('Haiku');
   });
 });
