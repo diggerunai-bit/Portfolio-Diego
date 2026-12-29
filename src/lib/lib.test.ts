@@ -6,15 +6,17 @@ import { better, costOf, DIFFICULTIES, MODELS, ROUTES, sortQuestion } from './mo
 import airportsJson from '../data/airports.json';
 
 import { rank, type Airport } from './airports';
-import { arrange, bounds, flightItems, freeHours, readWishes, searchKey, stayCap } from './autoplan';
+import { arrange, arrivals, blend, bounds, flightItems, freeHours, hikeDays, hikeItem, leftText, pickArrival, readWishes, rideItems, searchKey, stayCap } from './autoplan';
 import { wikiToMarkdown, yearBefore } from './api';
 import { readZip } from './backup';
 import { DEFAULT_SHARES, KINDS, LEVELS, missingNights, money, nightGaps, nightlyCap, normalizeShares, parseNumber, summarize } from './budget';
 import { addDays, countdown, eachDay, phase, rangeLabel } from './dates';
 import { toICS } from './ics';
-import { activityLinks, flightLinks, foodLinks, stayLinks, transportLinks, type Query } from './links';
+import { activityLinks, flightLinks, foodLinks, landLinks, outdoorLinks, stayLinks, transportLinks, type Query } from './links';
+import { climb, effort, hikeText, isWild, pickHikes, sample, trace } from './outdoors';
 import { amount, rankFlights, rankStays, readReply, readStays } from './prices';
-import type { Expense, Flight, Item, Leg, Stay, Trip } from './types';
+import { estimate, rankTrips, readItinerary, referenceDay, type Itinerary } from './routes';
+import type { Expense, Flight, Hike, Item, Leg, Ride, Stay, Trip } from './types';
 
 const trip: Trip = {
   id: 't', title: 'Lisboa', emoji: '🚋', destination: 'Lisboa', start: '2027-03-01', end: '2027-03-06', currency: 'EUR', budget: 1000, level: 'medio', travellers: 2, createdAt: 0,
@@ -282,5 +284,149 @@ describe('búsqueda automática', () => {
     expect(by('d1')).toEqual(['A1', 'A2', 'A3']);
     expect(by('d2')).toEqual(['B1', 'B2']);
     expect(new Set(r.map((x) => x.date + x.time)).size).toBe(5);
+  });
+});
+
+const leg = (p: Partial<Leg> = {}): Leg => ({ from: 'A', to: 'B', dep: '2027-03-01T09:00', arr: '2027-03-01T12:00', minutes: 180, stops: 0, airlines: '', numbers: '', ...p });
+const ride = (mode: Ride['mode'], price: number, out: Partial<Leg> = {}, back?: Partial<Leg>): Ride => ({
+  id: mode, mode, km: 400, price, low: price * 0.7, high: price * 1.5, out: leg(out), back: leg({ dep: '2027-03-06T17:00', arr: '2027-03-06T20:00', ...back }),
+});
+
+describe('llegar sin avión', () => {
+  const stop = (name: string, lat: number, lon: number, tz = 'Europe/Madrid') => ({ name, lat, lon, tz });
+  const [sol, atocha, granada, gran] = [stop('Sol', 40.417, -3.703), stop('Atocha', 40.406, -3.689), stop('Granada', 37.184, -3.609), stop('Gran Vía', 37.176, -3.598)];
+  const trainTrip: Itinerary = {
+    legs: [
+      { mode: 'WALK', from: sol, to: sol, startTime: '2027-01-20T05:58:00Z', endTime: '2027-01-20T06:08:00Z' },
+      { mode: 'REGIONAL_RAIL', from: sol, to: atocha, startTime: '2027-01-20T06:08:00Z', endTime: '2027-01-20T06:12:00Z', agencyName: 'Renfe Cercanias', displayName: 'C3' },
+      { mode: 'HIGHSPEED_RAIL', from: atocha, to: granada, startTime: '2027-01-20T06:20:00Z', endTime: '2027-01-20T09:54:00Z', agencyName: 'RENFE OPERADORA', agencyUrl: 'http://www.renfe.com', displayName: 'AVE 02076' },
+      { mode: 'BUS', from: granada, to: gran, startTime: '2027-01-20T10:00:00Z', endTime: '2027-01-20T10:05:00Z', agencyName: 'TranspRober', displayName: '21' },
+    ],
+  };
+  it('lee un trayecto de estación a estación, en hora local y sin contar el metro', () => {
+    expect(readItinerary(trainTrip)).toMatchObject({
+      from: 'Atocha', to: 'Granada', dep: '2027-01-20T07:20', arr: '2027-01-20T10:54', minutes: 214, stops: 0, airlines: 'Renfe', numbers: 'AVE 02076', site: 'https://www.renfe.com',
+    });
+    expect(readItinerary({ legs: [trainTrip.legs[0]!] })).toBeUndefined();
+  });
+  it('arregla los nombres que llegan en mayúsculas', () => {
+    const t = readItinerary({ legs: [{ ...trainTrip.legs[2]!, from: { ...atocha, name: 'MADRID-CHAMARTIN' }, agencyName: 'OUIGO Espana' }] })!;
+    expect([t.from, t.to, t.airlines]).toEqual(['Madrid-Chamartin', 'Granada', 'Ouigo']);
+  });
+  it('respeta el huso de cada estación', () => {
+    const t = readItinerary({ legs: [{ mode: 'COACH', from: atocha, to: stop('Lisboa', 38.7, -9.1, 'Europe/Lisbon'), startTime: '2027-01-20T08:00:00Z', endTime: '2027-01-20T15:55:00Z', agencyName: 'FlixBus-eu' }] })!;
+    expect([t.dep.slice(11), t.arr.slice(11), t.minutes, t.airlines]).toEqual(['09:00', '15:55', 475, 'FlixBus']);
+  });
+  it('prefiere salidas directas y a buena hora', () => {
+    const list = [leg({ dep: '2027-03-01T05:10', arr: '2027-03-01T08:10' }), leg({ stops: 2 }), leg()];
+    expect(rankTrips(list)[0]).toBe(list[2]);
+    // A la vuelta, mejor no irse a primera hora.
+    const [early, late] = [leg({ dep: '2027-03-06T07:30', arr: '2027-03-06T10:30' }), leg({ dep: '2027-03-06T16:30', arr: '2027-03-06T19:30' })];
+    expect(rankTrips([early, late], true)[0]).toBe(late);
+  });
+  it('evita las paradas lejanas y avisa del último tramo', () => {
+    const [near, away] = [{ ...leg({ minutes: 200 }), off: 3 }, { ...leg({ minutes: 170 }), off: 45 }];
+    expect(rankTrips([away, near])[0]).toBe(near);
+    expect(leftText({ ...trip, destination: 'Potes, Cantabria' }, leg({ left: 38 }))).toBe('Te deja a 38 km de Potes: falta ese último tramo');
+    expect(leftText(trip, leg({ left: 6 }))).toBe('');
+    expect(rideItems(trip, ride('bus', 50, { left: 38 }))[0]!.notes).toMatch(/Te deja a 38 km/);
+  });
+  it('estima el precio por persona, y el coche entre todos', () => {
+    expect(estimate('tren', 400, 1, 1).price).toBeCloseTo(40);
+    expect(estimate('bus', 400, 2, 2).price).toBeCloseTo(120);
+    expect(estimate('coche', 400, 4, 2).price).toBeCloseTo(80);
+    expect(estimate('coche', 400, 6, 1).price).toBeCloseTo(80);
+    expect(estimate('bus', 20, 1, 1).price).toBe(5);
+  });
+  it('para fechas lejanas usa el mismo día de la semana', () => {
+    // 2027-06-05 es sábado, como 2027-01-09.
+    expect(referenceDay('2027-06-05', '2026-12-29')).toBe('2027-01-09');
+    expect(referenceDay('2027-01-02', '2026-12-29')).toBeUndefined();
+  });
+  it('elige según el nivel, respeta lo pedido y no da por hecho que hay coche', () => {
+    const plane = { ...ride('tren', 0), id: 'f', price: 160, currency: 'EUR', rate: 1, link: '', out: leg({ minutes: 65 }), back: leg({ minutes: 65 }), bags: { small: 1, cabin: 0, hold: 0 } } as unknown as Flight;
+    const list = arrivals([plane], [ride('tren', 180, { minutes: 155 }, { minutes: 155 }), ride('bus', 110, { minutes: 290 }, { minutes: 290 }), ride('coche', 80, { minutes: 270 }, { minutes: 270 })]);
+    expect(list.map((a) => a.way)).toEqual(['avion', 'tren', 'bus', 'coche']);
+    const pick = (p: Partial<Trip>, cap?: number) => pickArrival({ ...trip, ...p }, list, 1, cap)?.way;
+    expect(pick({ level: 'mochilero' })).toBe('bus');
+    expect(pick({ level: 'lujo' })).toBe('tren');
+    expect([pick({}), pick({}, 120)]).toEqual(['tren', 'bus']);
+    expect(pick({ by: 'coche' })).toBe('coche');
+    expect(pickArrival({ ...trip, by: 'tren' }, list.filter((a) => a.way === 'coche'), 1)?.way).toBe('coche');
+    expect(pickArrival(trip, [], 1)).toBeUndefined();
+  });
+  it('apunta ida y vuelta con el precio una sola vez y ajusta las horas libres', () => {
+    const items = rideItems(trip, ride('tren', 120.4, { airlines: 'Renfe', numbers: 'AVE 1' }));
+    expect(items.map((i) => [i.kind, i.leg, i.title, i.price])).toEqual([['transporte', 'ida', 'Tren de Renfe', 120], ['transporte', 'vuelta', 'Tren a casa', undefined]]);
+    expect(items[0]!.notes).toMatch(/estimado.*entre 84.*y 181/s);
+    const b = bounds(trip, items);
+    expect(b).toEqual({ from: { date: '2027-03-01', time: '12:00', land: true }, to: { date: '2027-03-06', time: '17:00', land: true } });
+    const days = freeHours(['10:00', '12:30', '14:00', '17:00'], b.from, b.to);
+    expect([days[0]!.hours, days.at(-1)!.hours]).toEqual([['14:00', '17:00'], ['10:00', '12:30', '14:00']]);
+  });
+  it('lo previsto para vuelos paga el tren', () => {
+    const s = summarize(trip, rideItems(trip, ride('tren', 120)), []);
+    const cap = (k: string) => s.lines.find((l) => l.kind === k)!.cap!;
+    expect(cap('vuelo')).toBe(0);
+    expect(cap('transporte')).toBeGreaterThan(120);
+    expect(s.lines.reduce((n, l) => n + l.cap!, 0)).toBeCloseTo(1000);
+  });
+  it('las búsquedas guardadas de antes siguen valiendo', () => {
+    expect(searchKey(trip)).toBe(searchKey({ ...trip, by: undefined, outdoors: undefined }));
+    expect(searchKey({ ...trip, by: 'bus' })).not.toBe(searchKey(trip));
+    expect(searchKey({ ...trip, outdoors: 'algo' })).not.toBe(searchKey(trip));
+  });
+});
+
+describe('aire libre', () => {
+  const hike = (title: string, p: Partial<Hike> = {}): Hike => ({ id: title, title, km: 10, up: 300, loop: true, hours: 3, hard: 'fácil', lat: 37.1, lon: -3.5, url: 'https://x', ...p });
+  const rel = (id: number, name: string, km: number, tags: Record<string, string> = {}, lat = 37.1, lon = -3.5) => ({ id, tags: { name, _len: String(km * 1000), ...tags }, geometry: { coordinates: [lon, lat] as [number, number] } });
+  it('se queda con rutas de un día, sin repetir ni colar lo que no es montaña', () => {
+    const list = [rel(1, 'GR 7', 700), rel(2, 'Paseo', 1), rel(3, 'fixme', 9), rel(4, 'Los Cahorros', 10, { roundtrip: 'yes', ref: 'PR-A 283' }), rel(5, 'Los cahorros', 10), rel(6, 'Pista de Corrida', 10), rel(7, 'Vereda de la Estrella', 10.4, {}, 37.13, -3.39), rel(8, 'Lineal larga', 18)];
+    expect(pickHikes(list, { lat: 37.17, lon: -3.6 }, 8).map((r) => r.id)).toEqual([4, 7]);
+  });
+  it('calcula horas y dificultad, con la vuelta si no es circular', () => {
+    expect(effort(9, 300, true)).toEqual({ hours: 2.5, hard: 'fácil' });
+    expect(effort(10.4, 1279, false)).toEqual({ hours: 7, hard: 'difícil' });
+    expect(effort(6, 100, true, 'demanding_mountain_hiking').hard).toBe('difícil');
+    expect(hikeText(hike('x', { km: 12.4, up: 560, hours: 4, hard: 'media' }))).toBe('12,4 km circular · 560 m de subida · 4 h · media');
+  });
+  it('une los tramos aunque vengan al revés y suma solo las subidas de verdad', () => {
+    const p = (lon: number) => ({ lat: 0, lon });
+    expect(trace([[p(1), p(0)], [p(1), p(2)], [p(3), p(2)]]).map((x) => x.lon)).toEqual([0, 1, 1, 2, 2, 3]);
+    expect(sample([p(0), p(0.1), p(0.2), p(1), p(2)], 3).map((x) => x.lon)).toEqual([0, 1, 2]);
+    expect(climb([100, 103, 99, 150, 140, 200])).toBe(110);
+  });
+  it('distingue un paraje de un pueblo con nombre de monte', () => {
+    expect(isWild('Embalse de Béznar', 'Embalse en la Provincia de Granada')).toBe(true);
+    expect(isWild('Cabo de la Roca')).toBe(true);
+    expect(isWild('Güéjar Sierra', 'municipio de la provincia de Granada')).toBe(false);
+    expect(isWild('Batalla del cabo de la Roca')).toBe(false);
+    expect(isWild('Sierra Elvira (Atarfe)', 'localidad de la provincia de Granada, España')).toBe(false);
+  });
+  it('reparte las rutas en días enteros, sin las difíciles y dejando sitio a los apuntes', () => {
+    const days = [{ d: 1, hours: ['17:00'] }, ...[2, 3, 4, 5].map((d) => ({ d, hours: ['10:00', '12:00', '17:00'] }))];
+    const list = [hike('dura', { hard: 'difícil' }), hike('a'), hike('b'), hike('c'), hike('d'), hike('e')];
+    const plan = (o: Trip['outdoors'], asked = 0) => hikeDays(days, 3, list, o, asked).map((x) => `${x.day.d}${x.hike.title}`);
+    expect(plan(undefined)).toEqual([]);
+    expect(plan('algo')).toEqual(['4a']);
+    expect(plan('mucho')).toEqual(['2a', '3b', '4c', '5d']);
+    expect(plan('mucho', 5)).toEqual(['3a', '5b']);
+    expect(hikeDays([], 3, list, 'mucho')).toEqual([]);
+  });
+  it('mezcla ciudad y parajes según lo elegido', () => {
+    expect(blend(['c1', 'c2', 'c3'], ['n1', 'n2'], 'algo')).toEqual(['c1', 'c2', 'n1', 'c3', 'n2']);
+    expect(blend(['c1'], ['n1'], 'mucho')).toEqual(['n1', 'c1']);
+    expect(blend(['c1'], ['n1'], undefined)).toEqual(['c1']);
+  });
+  it('avisa del hielo solo en los meses fríos', () => {
+    expect(hikeItem(trip, hike('x'), '2027-01-10').notes).toMatch(/nieve/);
+    expect(hikeItem(trip, hike('x'), '2027-07-10').notes).not.toMatch(/nieve/);
+  });
+  it('los enlaces llevan origen, destino, fecha y personas', () => {
+    const q: Query = { from: 'Madrid', to: 'Granada', start: '2027-03-01', adults: 2, currency: 'EUR', level: 'medio' };
+    expect(landLinks(q).find((l) => l.name === 'BlaBlaCar')!.url).toMatch(/fn=Madrid&tn=Granada&db=2027-03-01&seats=2/);
+    expect(landLinks({ ...q, from: undefined }).map((l) => l.name)).toEqual(['Alquiler de coche']);
+    expect(outdoorLinks(q).every((l) => l.url.startsWith('https://') && /Granada/.test(l.url))).toBe(true);
   });
 });

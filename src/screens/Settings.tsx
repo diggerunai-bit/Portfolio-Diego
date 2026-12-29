@@ -8,8 +8,8 @@ import { today } from '../lib/dates';
 import { all, saveSettings, useSettings } from '../lib/db';
 import { addDemo } from '../lib/demo';
 import { bytes, shareFile } from '../lib/media';
-import type { Style, Theme } from '../lib/types';
-import { AirportInput, Confirm, Field, go, Seg, Sheet, toast } from '../ui/base';
+import type { Settings as SettingsData, Style, Theme } from '../lib/types';
+import { AirportInput, CityInput, Confirm, Field, go, Seg, Sheet, toast } from '../ui/base';
 import { canInstall, install, isInstalled } from '../ui/install';
 
 const PREVIEW: Record<Style, { name: string; theme: string }> = {
@@ -148,6 +148,9 @@ export function SettingsScreen({ query }: { query: URLSearchParams }) {
           <Field label="Tu aeropuerto">
             <AirportInput code={s.origin} onChange={(a) => void saveSettings({ origin: a?.code })} />
           </Field>
+          <Field label="Tu ciudad, para tren, bus y coche" hint="Si la dejas vacía uso la de tu aeropuerto.">
+            <BaseCity base={s.base} />
+          </Field>
           <Field label="Tu moneda">
             <select value={s.currency} onChange={(e) => void saveSettings({ currency: e.target.value })}>
               {currencies().map((c) => (
@@ -165,11 +168,29 @@ export function SettingsScreen({ query }: { query: URLSearchParams }) {
           <h2>Créditos</h2>
         </div>
         <p className="muted small">
-          Precios de vuelos de Kiwi.com y de alojamiento de trivago. Mapas y direcciones de OpenStreetMap. Tiempo de Open-Meteo (CC BY 4.0). Textos y fotos de Wikipedia y Wikivoyage (CC BY-SA). Cambio de moneda de{' '}
+          Precios de vuelos de Kiwi.com y de alojamiento de trivago. Horarios de tren y autobús de{' '}
+          <a className="link" href="https://transitous.org/sources/" target="_blank" rel="noopener noreferrer">
+            Transitous
+          </a>
+          . Mapas, carreteras y rutas de{' '}
+          <a className="link" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">
+            OpenStreetMap
+          </a>{' '}
+          (
+          <a className="link" href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener noreferrer">
+            corregir el mapa
+          </a>
+          ), con servidores de FOSSGIS y Private.coffee. Tiempo de Open-Meteo (CC BY 4.0). Textos y fotos de Wikipedia y Wikivoyage (CC BY-SA). Cambio de moneda de{' '}
           <a className="link" href="https://www.exchangerate-api.com" target="_blank" rel="noopener noreferrer">
             Exchange Rate API
           </a>{' '}
           y Frankfurter. Aeropuertos de OurAirports.
+        </p>
+        <p className="muted small" style={{ marginTop: 8 }}>
+          App libre y sin ánimo de lucro.{' '}
+          <a className="link" href="https://github.com/diggerunai-bit/Portfolio-Diego" target="_blank" rel="noopener noreferrer">
+            Código y contacto
+          </a>
         </p>
         <button type="button" className="btn sm" style={{ marginTop: 14 }} onClick={() => void addDemo().then((id) => go(`/viaje/${id}`))}>
           Añadir el viaje de ejemplo
@@ -458,5 +479,22 @@ function Data() {
         />
       )}
     </section>
+  );
+}
+
+/** Lo escrito vale cuando se elige una ciudad de la lista; vaciarlo la quita. */
+function BaseCity({ base }: { base: SettingsData['base'] }) {
+  const [name, setName] = useState(base?.name ?? '');
+  return (
+    <CityInput
+      aria-label="Tu ciudad, para tren, bus y coche"
+      value={name}
+      placeholder="Ciudad o pueblo"
+      onChange={(text, p) => {
+        setName(p?.name ?? text);
+        if (p) void saveSettings({ base: { name: p.name, lat: p.lat, lon: p.lon } });
+        else if (!text) void saveSettings({ base: undefined });
+      }}
+    />
   );
 }

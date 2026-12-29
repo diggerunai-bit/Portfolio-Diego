@@ -8,6 +8,7 @@ import { all, get, put, uid, useLive, useSettings } from '../lib/db';
 import { addDemo } from '../lib/demo';
 import { planTrip } from '../lib/autoplan';
 import { setCover } from '../lib/media';
+import { Wants } from './Prepare';
 import type { Level, Trip } from '../lib/types';
 import { AirportInput, CityInput, Cover, Empty, Field, go, NumberInput, Seg, Sheet, toast } from '../ui/base';
 
@@ -51,7 +52,7 @@ export function Trips() {
       </header>
       {trips.length === 0 && (
         <Empty emoji="🧳" title="¿Adónde vamos?">
-          <p>Di adónde, cuándo y con cuánto dinero, y te busco vuelo, alojamiento y qué ver.</p>
+          <p>Di adónde, cuándo y con cuánto dinero, y te busco cómo llegar, dónde dormir y qué ver.</p>
           <div className="row-btns">
             <button type="button" className="btn primary" onClick={() => setCreating(true)}>
               Crear viaje
@@ -205,6 +206,7 @@ export function TripSheet({ trip, onClose }: { trip?: Trip; onClose: () => void 
           <span className="field-label">Cómo quieres viajar</span>
           <Seg<Level> label="Nivel" value={t.level ?? 'medio'} options={LEVELS.map((id) => ({ id, label: LEVEL_LABEL[id] }))} onChange={(level) => up({ level })} />
         </div>
+        <Wants value={t} onChange={up} />
         <div className="cols">
           <Field label="Aeropuerto de salida">
             <AirportInput code={t.origin ?? (trip ? undefined : settings.origin)} onChange={(a) => up({ origin: a?.code })} />

@@ -146,23 +146,40 @@ export function foodLinks(q: Query): Link[] {
   ];
 }
 
-export function transportLinks(q: Query): Link[] {
+export const rome2rio = (from: string, to: string) => `https://www.rome2rio.com/es/map/${encodeURIComponent(from)}/${encodeURIComponent(to)}`;
+export const sharedRide = (from: string, t: { destination: string; start?: string; travellers: number }) =>
+  `https://www.blablacar.es/search?${qs({ fn: from, tn: t.destination, db: t.start, seats: Math.min(t.travellers, 8) })}`;
+export const drivingRoute = (from: { name: string; lat?: number; lon?: number }, to: { destination: string; lat?: number; lon?: number }) =>
+  `https://www.google.com/maps/dir/?${qs({
+    api: 1, travelmode: 'driving', origin: from.lat === undefined ? from.name : `${from.lat},${from.lon}`, destination: to.lat === undefined ? to.destination : `${to.lat},${to.lon}`,
+  })}`;
+
+export function landLinks(q: Query): Link[] {
   const from = q.from || q.fromCode || '';
   return [
     ...(from
       ? [
-          {
-            name: 'Rome2Rio',
-            hint: 'Todas las formas de llegar',
-            url: `https://www.rome2rio.com/es/map/${encodeURIComponent(from)}/${encodeURIComponent(q.to)}`,
-          },
-          {
-            name: 'BlaBlaCar',
-            hint: 'Coche compartido y autobús',
-            url: `https://www.blablacar.es/search?${qs({ fn: from, tn: q.to, db: q.start, seats: q.adults })}`,
-          },
+          { name: 'Rome2Rio', hint: 'Todas las formas de llegar, comparadas', url: rome2rio(from, q.to) },
+          { name: 'BlaBlaCar', hint: 'Coche compartido y autobús', url: sharedRide(from, { destination: q.to, start: q.start, travellers: q.adults }) },
+          { name: 'Trenes', hint: 'Compañías y precios', url: google(`tren ${from} ${q.to} billetes precio`) },
+          { name: 'Autobuses', hint: 'Compañías y precios', url: google(`autobús ${from} ${q.to} billetes precio`) },
         ]
       : []),
+    { name: 'Alquiler de coche', hint: from ? `Recogida en ${from}` : 'Oficinas y opiniones', url: google(`alquiler de coche ${from || q.to} precio`) },
+  ];
+}
+export function outdoorLinks(q: Query): Link[] {
+  return [
+    { name: 'Wikiloc', hint: 'Rutas con recorrido y fotos', url: google(`site:es.wikiloc.com rutas senderismo ${q.to}`) },
+    { name: 'Parques naturales', hint: 'Accesos, permisos y centros de visitantes', url: google(`parques naturales cerca de ${q.to} centro de visitantes`) },
+    { name: 'Playas, ríos y cascadas', hint: 'Dónde bañarse', url: mapsSearch(`cascadas y zonas de baño natural cerca de ${q.to}`) },
+    { name: 'Refugios y campings', hint: 'Dormir cerca de la montaña', url: mapsSearch(`refugios de montaña y campings cerca de ${q.to}`) },
+    { name: 'Tiempo en montaña', hint: 'Previsión y avisos antes de salir', url: google(`previsión tiempo montaña ${q.to} avisos`) },
+  ];
+}
+
+export function transportLinks(q: Query): Link[] {
+  return [
     { name: 'Transporte público', hint: 'Abonos y tarifas en destino', url: google(`transporte público ${q.to} abono turístico precio`) },
     { name: 'Alquiler de coche', hint: 'Oficinas cercanas y opiniones', url: mapsSearch(`alquiler de coches en ${q.to}`) },
     { name: 'Del aeropuerto al centro', hint: 'Opciones y precio', url: google(`cómo ir del aeropuerto al centro de ${q.to} precio`) },

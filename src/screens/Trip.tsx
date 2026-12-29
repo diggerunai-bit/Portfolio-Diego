@@ -307,7 +307,9 @@ function PlanItem({ item, trip, onOpen }: { item: Item; trip: Trip; onOpen: () =
   const board = useSettings()?.style === 'salidas';
   // El lugar solo se añade si dice algo que no esté ya en el nombre.
   const place = item.place && !item.title.includes(item.place) ? item.place.replace(`${item.title}, `, '') : undefined;
-  const more = [item.kind === 'vuelo' && item.from && item.to && item.title !== `${item.from} → ${item.to}` && `${item.from} → ${item.to}`, place, item.endTime && !board && `hasta ${item.endTime}`]
+  const until = item.endTime && !board && `hasta ${item.endTime}`;
+  // Las estaciones tienen nombres largos: la hora de llegada va antes para que no se corte.
+  const more = [item.leg && until, (item.kind === 'vuelo' || item.leg) && item.from && item.to && item.title !== `${item.from} → ${item.to}` && `${item.from} → ${item.to}`, place, !item.leg && until]
     .filter(Boolean)
     .join(' · ');
   return (
@@ -357,7 +359,7 @@ function PlanTab({ trip, onEditTrip }: { trip: Trip; onEditTrip: () => void }) {
         {search === null && !trip.demo && phase(trip.start, trip.end) === 'futuro' && (
           <a className="hint" href={`#/viaje/${trip.id}/preparar`}>
             <ListTodo size={19} />
-            <span>Buscar vuelo, alojamiento y sitios de una vez</span>
+            <span>Buscar cómo llegar, dónde dormir y qué ver</span>
             <ChevronRight size={18} />
           </a>
         )}

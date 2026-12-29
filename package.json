@@ -2,6 +2,7 @@
   "name": "bitacora",
   "private": true,
   "version": "1.0.0",
+  "license": "MIT",
   "description": "Bitácora: planifica viajes, guarda fotos y vídeos y pregunta a asistentes de IA. App web instalable.",
   "type": "module",
   "scripts": {

@@ -291,6 +291,25 @@ export async function sights(lat: number, lon: number, destination?: string): Pr
       url: p.fullurl ?? `https://es.wikipedia.org/wiki/${encodeURIComponent(p.title)}`,
     }));
 }
+const WILD_TITLES =
+  'parque nacional|parque natural|parque regional|reserva|sierra|monte|montaña|pico|cerro|volcán|cordillera|lago|laguna|embalse|cascada|salto de|catarata|cañón|garganta|desfiladero|barranco|hoz|playa|cala|cabo|isla|bosque|mirador|cueva|valle|glaciar|acantilado|vía verde|dunas|marisma';
+/** Parajes naturales a menos de 35 km. */
+export async function natureArticles(lat: number, lon: number, isWild: (title: string, description?: string) => boolean): Promise<Sight[]> {
+  const ask = () =>
+    wiki(
+      'es.wikipedia.org',
+      `generator=search&gsrnamespace=0&gsrlimit=50&gsrsort=incoming_links_desc&gsrsearch=${encodeURIComponent(`nearcoord:35km,${lat.toFixed(4)},${lon.toFixed(4)} intitle:/(${WILD_TITLES})/i`)}&${SIGHT_PROPS}`,
+    );
+  const r = await ask().catch(() => new Promise((ok) => setTimeout(ok, 2500)).then(ask));
+  return (r.query?.pages ?? [])
+    .filter((p) => p.coordinates?.[0] && isWild(p.title, p.description))
+    .sort((a, b) => (a.index ?? 50) - (b.index ?? 50))
+    .slice(0, 24)
+    .map((p) => ({
+      title: bare(p.title), description: cap(p.description ?? ''), lat: p.coordinates![0]!.lat, lon: p.coordinates![0]!.lon, thumb: p.thumbnail?.source,
+      url: p.fullurl ?? `https://es.wikipedia.org/wiki/${encodeURIComponent(p.title)}`,
+    }));
+}
 /** «Castillo de San Jorge (Lisboa)» → «Castillo de San Jorge». */
 const bare = (title: string) => title.replace(/ \([^)]*\)$/, '');
 /** Lo que es, sin repetir el nombre: «La basílica da Estrela es una iglesia…» → «Una iglesia…». */

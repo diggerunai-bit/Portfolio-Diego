@@ -59,6 +59,9 @@ export interface Summary {
 /** Gastado = reservas confirmadas + gastos apuntados. Las ideas se cuentan aparte. */
 export function summarize(trip: Trip, items: Item[], expenses: Expense[]): Summary {
   const shares = normalizeShares(sharesOf(trip));
+  // Si se llega en tren, autobús o coche, lo previsto para vuelos es para eso.
+  if (!trip.shares && items.some((i) => i.leg && i.kind === 'transporte') && !items.some((i) => i.kind === 'vuelo'))
+    [shares.transporte, shares.vuelo] = [shares.transporte + shares.vuelo, 0];
   const lines = KINDS.map((kind): Line => {
     let spent = 0;
     let ideas = 0;

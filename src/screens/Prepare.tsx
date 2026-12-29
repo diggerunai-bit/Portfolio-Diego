@@ -1,13 +1,15 @@
-import { ArrowUpRight, CalendarDays, Check, ChevronRight, CircleAlert, Luggage, RefreshCw, TrainFront, UtensilsCrossed, FileCheck } from 'lucide-react';
-import { useRef, useState, type ReactNode } from 'react';
-import { chooseFlight, chooseStay, markBooked, missingData, planTrip, progressOf, searchKey, stayNote } from '../lib/autoplan';
+import { ArrowUpRight, Bus, CalendarDays, Car, Check, ChevronRight, CircleAlert, FileCheck, Luggage, Mountain, Plane, Plus, RefreshCw, TrainFront, UtensilsCrossed } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { addHike, addWild, arrivals, chooseFlight, chooseRide, chooseStay, goCap, isSeeking, leftText, markBooked, missingData, planTrip, progressOf, searchKey, seekHikes, startPoint, stayNote, type Arrival } from '../lib/autoplan';
 import { money, summarize } from '../lib/budget';
 import { dayShort, daysBetween, eachDay, localISO, today } from '../lib/dates';
-import { get, ofTrip, put, useLive } from '../lib/db';
-import type { Flight, Item, Kind, Leg, Stay, Step, StepId, Trip } from '../lib/types';
-import { KindIcon, toast } from '../ui/base';
+import { get, ofTrip, put, useLive, useSettings } from '../lib/db';
+import { drivingRoute, rome2rio, sharedRide } from '../lib/links';
+import { hikeText, hikeTitle } from '../lib/outdoors';
+import type { Flight, Hike, Item, Kind, Leg, Ride, Search, Sight, Stay, Step, StepId, Trip, Way } from '../lib/types';
+import { KindIcon, Seg, toast } from '../ui/base';
 
-/* Preparar: se apunta lo que se quiere hacer y la app busca vuelo, alojamiento y sitios, y rellena el plan. */
+/* Preparar: se apunta lo que se quiere hacer y la app busca cómo llegar, dónde dormir y qué ver, y rellena el plan. */
 
 const hm = (min: number) => `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ''}`;
 const seenAt = (at: number) => {
@@ -18,19 +20,53 @@ const seenAt = (at: number) => {
 const cost = (o: { price: number; rate: number }) => o.price * o.rate;
 
 const STEPS: [StepId, Kind | null, string][] = [
-  ['vuelo', 'vuelo', 'Vuelo'], ['alojamiento', 'alojamiento', 'Alojamiento'], ['sitios', 'actividad', 'Qué ver'], ['maleta', null, 'Maleta'],
+  ['vuelo', 'vuelo', 'Cómo llegar'], ['alojamiento', 'alojamiento', 'Alojamiento'], ['sitios', 'actividad', 'Qué ver'], ['maleta', null, 'Maleta'],
 ];
 
+/** Preferencias que cambian lo que se busca. Se usan aquí y al crear el viaje. */
+export function Wants({ value, onChange }: { value: Pick<Trip, 'by' | 'outdoors'>; onChange: (v: Pick<Trip, 'by' | 'outdoors'>) => void }) {
+  return (
+    <>
+      <div className="field">
+        <span className="field-label">Cómo ir</span>
+        <Seg<Way | 'igual'>
+          label="Cómo ir"
+          value={value.by ?? 'igual'}
+          options={[{ id: 'igual', label: 'Da igual' }, { id: 'avion', label: 'Avión' }, { id: 'tren', label: 'Tren' }, { id: 'bus', label: 'Bus' }, { id: 'coche', label: 'Coche' }]}
+          onChange={(v) => onChange({ by: v === 'igual' ? undefined : v })}
+        />
+      </div>
+      <div className="field">
+        <span className="field-label">Qué planes</span>
+        <Seg<'no' | 'algo' | 'mucho'>
+          label="Qué planes"
+          value={value.outdoors ?? 'no'}
+          options={[{ id: 'no', label: 'Ciudad' }, { id: 'algo', label: 'Mezcla' }, { id: 'mucho', label: 'Naturaleza' }]}
+          onChange={(v) => onChange({ outdoors: v === 'no' ? undefined : v })}
+        />
+      </div>
+    </>
+  );
+}
+
 export function PrepareTab({ trip, onEditTrip }: { trip: Trip; onEditTrip: () => void }) {
-  const live = useLive(async () => ({ s: await get('searches', trip.id), run: progressOf(trip.id) }), ['searches'], [trip.id]);
+  const live = useLive(async () => ({ s: await get('searches', trip.id), run: progressOf(trip.id), seeking: isSeeking(trip.id) }), ['searches'], [trip.id]);
   const items = useLive(() => ofTrip('items', trip.id), ['items'], [trip.id]);
   const expenses = useLive(() => ofTrip('expenses', trip.id), ['expenses'], [trip.id]);
+  const settings = useSettings();
   const box = useRef<HTMLTextAreaElement>(null);
   const [text, setText] = useState(trip.wishes ?? '');
+  const dry = !!live?.s?.dry && !live.run;
+  const seek = () => void seekHikes(trip.id).then((ok) => ok && toast('Ya tengo las rutas de montaña'));
+  // Las rutas que no llegaron se siguen buscando al terminar y cada vez que se vuelve aquí.
+  useEffect(() => {
+    if (dry) seek();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dry, trip.id]);
   if (!live || !items || !expenses) return null;
-  const { s, run } = live;
+  const { s, run, seeking } = live;
   const over = !!trip.start && (trip.end ?? trip.start) < today();
-  const missing = missingData(trip);
+  const missing = missingData(trip, !!settings?.base);
 
   const save = async () => {
     const cur = await get('trips', trip.id);
@@ -55,6 +91,9 @@ export function PrepareTab({ trip, onEditTrip }: { trip: Trip; onEditTrip: () =>
           onChange={(e) => setText(e.target.value)}
           onBlur={() => void save()}
         />
+        <div className="form" style={{ marginTop: 14 }}>
+          <Wants value={trip} onChange={(v) => void get('trips', trip.id).then((cur) => cur && put('trips', { ...cur, ...v }))} />
+        </div>
         {missing.length > 0 && !over && (
           <button type="button" className="hint" style={{ marginTop: 10 }} onClick={onEditTrip}>
             <CalendarDays size={19} />
@@ -70,7 +109,7 @@ export function PrepareTab({ trip, onEditTrip }: { trip: Trip; onEditTrip: () =>
         )}
         {!steps && (
           <p className="muted small" style={{ marginTop: 10 }}>
-            {over ? 'Este viaje ya ha terminado.' : 'Busca vuelo y alojamiento dentro de tu presupuesto, elige qué ver, lo reparte por días y te hace la maleta.'}
+            {over ? 'Este viaje ya ha terminado.' : 'Compara avión, tren, autobús y coche, busca dónde dormir dentro de tu presupuesto, elige qué ver, lo reparte por días y te hace la maleta.'}
           </p>
         )}
         {stale && <p className="muted small" style={{ marginTop: 10 }}>Has cambiado el viaje o los apuntes: busca otra vez para poner el plan al día.</p>}
@@ -87,15 +126,10 @@ export function PrepareTab({ trip, onEditTrip }: { trip: Trip; onEditTrip: () =>
       {s && !run && (
         <>
           <Totals trip={trip} items={items} expenses={expenses} />
-          <Part trip={trip} kind="vuelo" title="Vuelo" step={s.steps.vuelo} items={items} view="vuelos">
-            <Options
-              list={s.flights}
-              chosen={s.flight}
-              row={(f, on) => <FlightRow key={f.id} f={f} trip={trip} main={on} onPick={on ? undefined : () => pick(chooseFlight(trip.id, f.id))} />}
-              book={(f) => <Book link={f.link} where="Kiwi.com" onBooked={() => void markBooked(trip.id, 'vuelo')} />}
-            />
+          <Part trip={trip} kind="vuelo" match={(i) => i.kind === 'vuelo' || !!i.leg || (i.kind === 'transporte' && i.date === trip.start)} title="Cómo llegar" step={s.steps.vuelo} items={items} view="vuelos">
+            <Going trip={trip} s={s} />
           </Part>
-          <Part trip={trip} kind="alojamiento" title="Alojamiento" step={s.steps.alojamiento} items={items} view="alojamiento">
+          <Part trip={trip} kind="alojamiento" match={(i) => i.kind === 'alojamiento'} title="Alojamiento" step={s.steps.alojamiento} items={items} view="alojamiento">
             <Options
               list={s.stays}
               chosen={s.stay}
@@ -103,6 +137,7 @@ export function PrepareTab({ trip, onEditTrip }: { trip: Trip; onEditTrip: () =>
               book={(h) => <Book link={h.link} where={`${h.seller} en trivago`} onBooked={() => void markBooked(trip.id, 'alojamiento')} />}
             />
           </Part>
+          {trip.outdoors && s.wild && <Outdoors trip={trip} hikes={s.hikes ?? []} wild={s.wild.slice(0, 8)} items={items} wait={s.dry ? (seeking ? 'busca' : 'falta') : undefined} onSeek={seek} />}
           <section className="section">
             <div className="section-head">
               <h2>Lo demás</h2>
@@ -153,7 +188,8 @@ function Go({ href, icon, title, text, bad }: { href: string; icon: ReactNode; t
 function Totals({ trip, items, expenses }: { trip: Trip; items: Item[]; expenses: Parameters<typeof summarize>[2] }) {
   const sum = summarize(trip, items, expenses);
   const of = (k: Kind) => sum.lines.filter((l) => l.kind === k).reduce((n, l) => n + l.spent + l.ideas, 0);
-  const fixed = of('vuelo') + of('alojamiento');
+  const rides = items.filter((i) => i.leg).reduce((n, i) => n + (i.price ?? 0) * (i.rate ?? 1), 0);
+  const fixed = of('vuelo') + of('alojamiento') + rides;
   if (!fixed) return null;
   const left = trip.budget === undefined ? undefined : trip.budget - sum.spent - sum.ideas;
   const days = Math.max(eachDay(trip.start, trip.end).length, 1);
@@ -161,7 +197,7 @@ function Totals({ trip, items, expenses }: { trip: Trip; items: Item[]; expenses
   return (
     <section className="section card">
       <div className="money-hero" style={{ margin: 0 }}>
-        <span className="muted small">Vuelo y alojamiento</span>
+        <span className="muted small">Llegar y dormir</span>
         <strong className="num">{m(fixed)}</strong>
       </div>
       {left !== undefined && (
@@ -181,8 +217,8 @@ function Totals({ trip, items, expenses }: { trip: Trip; items: Item[]; expenses
 }
 
 /** Un apartado del resultado. Si lo del plan ya se reservó o se cambió a mano, deja de ofrecer opciones. */
-function Part({ trip, kind, title, step, items, view, children }: { trip: Trip; kind: Kind; title: string; step: Step; items: Item[]; view: string; children: ReactNode }) {
-  const here = items.filter((i) => i.kind === kind);
+function Part({ trip, kind, match, title, step, items, view, children }: { trip: Trip; kind: Kind; match: (i: Item) => boolean; title: string; step: Step; items: Item[]; view: string; children: ReactNode }) {
+  const here = items.filter(match);
   const own = here.find((i) => !i.auto);
   const offers = here.some((i) => i.auto);
   return (
@@ -191,10 +227,14 @@ function Part({ trip, kind, title, step, items, view, children }: { trip: Trip; 
         <h2>{title}</h2>
         {own && !offers && <span className={`tag${own.status === 'reservado' ? ' good' : ''}`}>{own.status === 'reservado' ? 'Reservado' : 'En tu plan'}</span>}
       </div>
-      {offers && (step.state === 'fallo' ? <p className="muted small" style={{ marginBottom: 10 }}>{step.text}. Esto es de la búsqueda anterior.</p> : step.state === 'falta' && <p className="warned small" style={{ marginBottom: 10 }}>Es de lo más barato que hay, pero cuesta más de lo previsto para dormir.</p>)}
+      {offers && (step.state === 'fallo' ? <p className="muted small" style={{ marginBottom: 10 }}>{step.text}. Esto es de la búsqueda anterior.</p> : step.state === 'falta' && (
+        <p className="warned small" style={{ marginBottom: 10 }}>
+          {kind === 'alojamiento' ? 'Es de lo más barato que hay, pero cuesta más de lo previsto para dormir.' : `${step.text}.`}
+        </p>
+      ))}
       {offers ? children : own ? (
         <a className="hint" href={`#/viaje/${trip.id}/plan`}>
-          <KindIcon kind={kind} />
+          <KindIcon kind={own.kind} />
           <span>{own.title}</span>
           <ChevronRight size={18} />
         </a>
@@ -207,6 +247,226 @@ function Part({ trip, kind, title, step, items, view, children }: { trip: Trip; 
         </>
       )}
     </section>
+  );
+}
+
+const WAYS: Record<Way, { label: string; Icon: typeof Plane }> = {
+  avion: { label: 'Avión', Icon: Plane }, tren: { label: 'Tren', Icon: TrainFront }, bus: { label: 'Autobús', Icon: Bus }, coche: { label: 'Coche', Icon: Car },
+};
+const changes = (n: number, one: string, many: string) => (n ? `${n} ${n === 1 ? one : many}` : 'directo');
+
+/** Compara las formas de llegar y enseña el detalle de la elegida. */
+function Going({ trip, s }: { trip: Trip; s: Search }) {
+  const from = useLive(() => startPoint(trip), ['settings', 'trips'], [trip.id]);
+  const rides = s.rides ?? [];
+  const way = s.way ?? 'avion';
+  const flight = s.flights.find((f) => f.id === s.flight);
+  const ride = rides.find((r) => r.id === s.ride);
+  // Cada fila enseña la opción elegida de esa forma o, si no se ha elegido, la mejor.
+  const ways = arrivals(flight ? [flight] : s.flights, ride ? [ride, ...rides] : rides);
+  const same = rides.filter((r) => r.mode === way);
+  const cap = goCap(trip);
+  const over = ways.filter((a) => cap && a.cost > cap * 1.02).length;
+  const people = trip.travellers > 1 ? `para ${trip.travellers}` : 'ida y vuelta';
+  return (
+    <>
+      {cap && ways.length > 0 && (
+        <p className="muted small" style={{ marginBottom: 10 }}>
+          Tu presupuesto deja unos {money(cap, trip.currency, 0)} para ir y volver.{over === ways.length ? ' Todo lo que hay se pasa.' : ''}
+        </p>
+      )}
+      {ways.length > 1 && (
+        <div className="ways" role="radiogroup" aria-label="Formas de llegar">
+          {ways.map((a) => (
+            <WayRow key={a.way} a={a} on={a.way === way} trip={trip} cap={cap} onPick={() => pick(a.flight ? chooseFlight(trip.id, a.flight.id) : chooseRide(trip.id, a.ride!.id))} />
+          ))}
+        </div>
+      )}
+      {way === 'avion' ? (
+        <Options
+          list={s.flights}
+          chosen={s.flight}
+          row={(f, on) => <FlightRow key={f.id} f={f} trip={trip} main={on} onPick={on ? undefined : () => pick(chooseFlight(trip.id, f.id))} />}
+          book={(f) => <Book link={f.link} where="Kiwi.com" onBooked={() => void markBooked(trip.id, 'llegar')} />}
+        />
+      ) : (
+        <Options
+          list={same}
+          chosen={s.ride}
+          row={(r, on) => <RideRow key={r.id} r={r} trip={trip} people={people} main={on} onPick={on ? undefined : () => pick(chooseRide(trip.id, r.id))} />}
+          book={(r) => {
+            const car = r.mode === 'coche';
+            const where = r.site ? new URL(r.site).hostname.replace(/^www\./, '') : 'Rome2Rio';
+            return (
+              <>
+                <Book
+                  link={car ? drivingRoute(from ?? { name: r.out.from }, trip) : (r.site ?? rome2rio(from?.name ?? r.out.from, trip.destination))}
+                  where={car ? 'Google Maps' : where}
+                  label={car ? 'Ver la ruta' : `Ver en ${where}`}
+                  done={car ? 'Voy en coche' : undefined}
+                  onBooked={() => void markBooked(trip.id, 'llegar')}
+                />
+                {r.mode !== 'tren' && (
+                  <a className="link small" href={sharedRide(from?.name ?? r.out.from, trip)} target="_blank" rel="noopener noreferrer">
+                    Coche compartido en BlaBlaCar
+                  </a>
+                )}
+              </>
+            );
+          }}
+        />
+      )}
+      {rides.length > 0 && (
+        <p className="muted small" style={{ marginTop: 10 }}>
+          Sales de {from?.name ?? 'tu ciudad'} (
+          <a className="link" href="#/ajustes">
+            cambiar
+          </a>
+          ). Los precios de tren, autobús y coche son estimados con medias de España. Horarios de{' '}
+          <a className="link" href="https://transitous.org/sources/" target="_blank" rel="noopener noreferrer">
+            Transitous
+          </a>
+          ; puede faltar alguna compañía.
+        </p>
+      )}
+    </>
+  );
+}
+function WayRow({ a, on, trip, cap, onPick }: { a: Arrival; on: boolean; trip: Trip; cap?: number; onPick: () => void }) {
+  const extra = cap && a.cost > cap * 1.02 ? a.cost - cap : 0;
+  const { label, Icon } = WAYS[a.way];
+  const o = a.flight ?? a.ride!;
+  const stops = Math.max(o.out.stops, o.back?.stops ?? 0);
+  return (
+    <button type="button" role="radio" aria-checked={on} className="way" onClick={() => !on && onPick()}>
+      <Icon size={20} />
+      <span className="what">
+        <b>{label}</b>
+        <small>
+          {hm(o.out.minutes)}
+          {a.way === 'avion' && ' de vuelo'}
+          {a.way === 'coche' ? ` · ${a.ride!.km.toLocaleString('es')} km` : ` · ${changes(stops, a.way === 'avion' ? 'escala' : 'cambio', a.way === 'avion' ? 'escalas' : 'cambios')}`}
+          {(o.out.left ?? 0) > 15 && ` · te deja a ${o.out.left} km`}
+        </small>
+      </span>
+      <span className="price-tag">
+        <b className="num">
+          {a.ride && '≈ '}
+          {money(a.cost, trip.currency, 0)}
+        </b>
+        {extra > 0 ? <small className="warned">{money(extra, trip.currency, 0)} de más</small> : a.ride && <small>estimado</small>}
+      </span>
+    </button>
+  );
+}
+function RideRow({ r, trip, people, main, onPick }: { r: Ride; trip: Trip; people: string; main: boolean; onPick?: () => void }) {
+  const m = (n: number) => money(n, trip.currency, 0);
+  return (
+    <Pickable onPick={onPick}>
+      <span className="what">
+        <b>{r.mode === 'coche' ? `En coche, ${r.km.toLocaleString('es')} km` : [...new Set([r.out.airlines, r.back?.airlines])].filter(Boolean).join(' y ')}</b>
+        {[r.out, r.back].filter((l): l is Leg => !!l).map((l, i) => {
+          const late = daysBetween(l.dep.slice(0, 10), l.arr.slice(0, 10));
+          return (
+            <small key={i}>
+              <span className="num">
+                {dayShort(l.dep.slice(0, 10))} · {l.dep.slice(11)} → {l.arr.slice(11)}
+                {late ? ` (+${late})` : ''}
+              </span>
+              <br />
+              {l.from} → {l.to}
+              <br />
+              {hm(l.minutes)}
+              {r.mode === 'coche' ? ' con descansos' : ` · ${changes(l.stops, 'cambio', 'cambios')}`}
+            </small>
+          );
+        })}
+        {main && leftText(trip, r.out) && <small className="warned">{leftText(trip, r.out)}.</small>}
+        {main && r.reference && <small className="warned">Horario de otra semana: aún no hay datos del día de tu viaje.</small>}
+        {main && (
+          <small>
+            Entre {m(r.low)} y {m(r.high)}, estimado{r.mode === 'coche' ? ' en gasolina, sin peajes' : ''}
+          </small>
+        )}
+      </span>
+      <span className="price-tag">
+        <b className="num">≈ {m(r.price)}</b>
+        <small>{r.back || trip.travellers > 1 ? people : ''}</small>
+      </span>
+    </Pickable>
+  );
+}
+
+function Outdoors({ trip, hikes, wild, items, wait, onSeek }: { trip: Trip; hikes: Hike[]; wild: Sight[]; items: Item[]; wait?: 'busca' | 'falta'; onSeek: () => void }) {
+  const [all, setAll] = useState(false);
+  const ofHike = (h: Hike) => items.find((i) => i.title === hikeTitle(h));
+  const ofWild = (p: Sight) => items.find((i) => i.link === p.url || i.title === p.title);
+  // Plegado se ve lo que ya está en el plan y un par de ideas más.
+  const some = <T,>(list: T[], of: (x: T) => Item | undefined) => (all ? list : list.filter((x, n) => of(x)?.date || n < 3));
+  const [h, w] = [some(hikes, ofHike), some(wild, ofWild)];
+  const rest = hikes.length + wild.length - h.length - w.length;
+  return (
+    <section className="section" aria-label="Aire libre">
+      <div className="section-head">
+        <h2>Rutas y naturaleza</h2>
+      </div>
+      {wait === 'busca' && (
+        <p className="muted small" role="status" style={{ marginBottom: 10 }}>
+          El servidor de rutas de montaña está lleno. Sigo intentándolo: cuando conteste, las pongo en tu plan.
+        </p>
+      )}
+      {wait === 'falta' && (
+        <button type="button" className="hint" style={{ marginBottom: 10 }} onClick={onSeek}>
+          <RefreshCw size={18} />
+          <span>El servidor de rutas sigue lleno. Volver a intentarlo</span>
+        </button>
+      )}
+      <div className="rows cards">
+        {h.map((x) => (
+          <OutRow key={x.id} title={x.title} text={hikeText(x)} url={x.url} item={ofHike(x)} onAdd={() => addHike(trip.id, x.id)} />
+        ))}
+        {w.map((x) => (
+          <OutRow key={x.title} title={x.title} text={x.description || 'Paraje natural'} url={x.url} thumb={x.thumb} item={ofWild(x)} onAdd={() => addWild(trip.id, x.title)} />
+        ))}
+      </div>
+      {(rest > 0 || all) && (
+        <button type="button" className="link more" onClick={() => setAll(!all)}>
+          {all ? 'Ver menos' : `Ver más ideas (${rest})`}
+        </button>
+      )}
+      <a className="hint" href={`#/buscar?viaje=${trip.id}&ver=aire`} style={{ marginTop: 10 }}>
+        <Mountain size={19} />
+        <span>{hikes.length ? 'Más rutas en Wikiloc y otras webs' : 'Buscar rutas en Wikiloc y otras webs'}</span>
+        <ChevronRight size={18} />
+      </a>
+      {hikes.length > 0 && (
+        <p className="muted small" style={{ marginTop: 10 }}>
+          Rutas señalizadas de OpenStreetMap. El desnivel, el tiempo y la dificultad son orientativos: mira la previsión y el estado del camino antes de salir. Las difíciles no se añaden solas.
+        </p>
+      )}
+    </section>
+  );
+}
+function OutRow({ title, text, url, thumb, item, onAdd }: { title: string; text: string; url: string; thumb?: string; item?: Item; onAdd: () => Promise<unknown> }) {
+  const [lost, setLost] = useState(false);
+  return (
+    <div className="row out">
+      <span className="shot-small out-pic">{thumb && !lost ? <img src={thumb} alt="" loading="lazy" onError={() => setLost(true)} /> : <Mountain size={20} />}</span>
+      <a className="what" href={url} target="_blank" rel="noopener noreferrer">
+        <b>{title}</b>
+        <small>{text}</small>
+        {item && <small>En tu plan{item.date ? `, ${dayShort(item.date)}` : ', sin día'}</small>}
+      </a>
+      {item ? (
+        <span className="icon-btn">
+          <Check size={19} role="img" aria-label="En tu plan" />
+        </span>
+      ) : (
+        <button type="button" className="icon-btn" aria-label={`Añadir ${title} al plan`} onClick={() => void onAdd().then(() => toast('Añadido al plan, sin día'))}>
+          <Plus size={20} />
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -232,14 +492,14 @@ function Options<T extends { id: string }>({ list, chosen, row, book }: { list: 
     </>
   );
 }
-function Book({ link, where, onBooked }: { link: string; where: string; onBooked: () => void }) {
+function Book({ link, where, label = 'Ver y reservar', done = 'Ya lo he reservado', onBooked }: { link: string; where: string; label?: string; done?: string; onBooked: () => void }) {
   return (
     <div className="row-btns">
-      <a className="btn primary sm" href={link} target="_blank" rel="noopener noreferrer" aria-label={`Ver y reservar en ${where}`}>
-        Ver y reservar <ArrowUpRight size={16} />
+      <a className="btn primary sm" href={link} target="_blank" rel="noopener noreferrer" aria-label={label.includes(where) ? label : `${label} en ${where}`}>
+        {label} <ArrowUpRight size={16} />
       </a>
       <button type="button" className="btn sm" onClick={onBooked}>
-        Ya lo he reservado
+        {done}
       </button>
     </div>
   );

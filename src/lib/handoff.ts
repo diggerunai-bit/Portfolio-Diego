@@ -20,6 +20,8 @@ function tripText(t: Trip, items: Item[], expenses: Expense[]): string {
     `Nivel: ${LEVEL_LABEL[t.level].toLowerCase()}`,
     t.origin && `Salgo de: ${t.origin}`,
     t.budget !== undefined && `Presupuesto total: ${m(t.budget)}. Gastado o reservado: ${m(s.spent)}. En ideas: ${m(s.ideas)}`,
+    t.by && `Prefiero ir en: ${t.by === 'avion' ? 'avión' : t.by === 'bus' ? 'autobús' : t.by}`,
+    t.outdoors && (t.outdoors === 'mucho' ? 'Quiero sobre todo montaña y aire libre' : 'Quiero algo de montaña y aire libre'),
     t.wishes && `Quiero hacer: ${t.wishes.split(/\n+/).join('; ')}`,
     cap !== undefined && `Tope orientativo por noche: ${m(Math.round(cap))}`,
   ];

@@ -521,6 +521,15 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 
 .offer { background: var(--soft); border-radius: var(--r-lg); padding: 14px; display: grid; gap: 14px; }
 .offer .btn:not(.primary) { background: var(--bg); }
+.ways { display: grid; gap: 8px; margin-bottom: 12px; }
+.way { display: flex; align-items: center; gap: 12px; padding: 10px 14px; min-height: 56px; border-radius: var(--r); box-shadow: inset 0 0 0 1px var(--line); text-align: left; }
+.way[aria-checked='true'] { box-shadow: inset 0 0 0 2px var(--accent); }
+.way[aria-checked='true'] > svg { color: var(--accent); }
+.way .what { flex: 1; min-width: 0; display: grid; }
+.shot-small.out-pic { width: 44px; height: 44px; background: var(--accent-soft); color: var(--accent); }
+.out { gap: 12px; }
+.out .what { text-decoration: none; color: inherit; }
+.way .what small { font-size: 14px; color: var(--ink-2); }
 .option { display: flex; align-items: flex-start; gap: 12px; }
 .option .what { flex: 1; min-width: 0; display: grid; gap: 4px; }
 .option .what b { font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }

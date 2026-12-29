@@ -25,6 +25,10 @@ export interface Trip {
   coverCredit?: string;
   /** Apuntes de lo que se quiere hacer, una cosa por línea. La búsqueda automática los mete en el plan. */
   wishes?: string;
+  /** Cómo se prefiere llegar. Sin elegir, la app propone lo que más conviene. */
+  by?: Way;
+  /** Cuánta montaña y aire libre meter en el plan. */
+  outdoors?: 'algo' | 'mucho';
   /** Reparto del presupuesto en % por categoría, si se ha ajustado a mano. */
   shares?: Record<Kind, number>;
   demo?: boolean;
@@ -55,6 +59,8 @@ export interface Item {
   to?: string;
   /** Lo puso la búsqueda automática y nadie lo ha tocado: otra búsqueda puede cambiarlo. */
   auto?: boolean;
+  /** Trayecto de ida o de vuelta en tren, autobús o coche. */
+  leg?: 'ida' | 'vuelta';
   createdAt: number;
 }
 
@@ -70,6 +76,8 @@ export interface Leg {
   stops: number;
   airlines: string;
   numbers: string;
+  /** Kilómetros que quedan desde donde se llega hasta el destino. */
+  left?: number;
 }
 interface Offer {
   id: string;
@@ -83,6 +91,38 @@ export interface Flight extends Offer {
   out: Leg;
   back?: Leg;
   bags: { small: number; cabin: number; hold: number };
+}
+export type Way = 'avion' | 'tren' | 'bus' | 'coche';
+/** Ida y vuelta sin avión. */
+export interface Ride {
+  id: string;
+  mode: Exclude<Way, 'avion'>;
+  out: Leg;
+  back?: Leg;
+  km: number;
+  /** Estimación para todos los viajeros, en la moneda del viaje. */
+  price: number;
+  low: number;
+  high: number;
+  /** Web de la compañía. */
+  site?: string;
+  /** El horario es el de otra semana: el de la fecha del viaje aún no se ha publicado. */
+  reference?: boolean;
+}
+export interface Hike {
+  id: string;
+  title: string;
+  ref?: string;
+  km: number;
+  /** Metros de subida. */
+  up?: number;
+  loop: boolean;
+  hours: number;
+  hard: 'fácil' | 'media' | 'difícil';
+  /** Punto de salida. */
+  lat: number;
+  lon: number;
+  url: string;
 }
 export interface Stay extends Offer {
   name: string;
@@ -122,9 +162,17 @@ export interface Search {
   steps: Record<StepId, Step>;
   flights: Flight[];
   flight?: string;
+  rides?: Ride[];
+  ride?: string;
+  /** Cómo se va: con el vuelo o con el trayecto elegido. */
+  way?: Way;
   stays: Stay[];
   stay?: string;
   sights: Sight[];
+  wild?: Sight[];
+  hikes?: Hike[];
+  /** Las rutas no llegaron porque el servidor estaba lleno: se siguen buscando. */
+  dry?: boolean;
 }
 
 export interface Expense {
@@ -206,6 +254,8 @@ export interface Settings {
   apiKey?: string;
   /** `auto` elige modelo y esfuerzo en cada pregunta; si no, el modelo fijo. */
   engine: string;
+  /** Ciudad de la que se sale en tren, autobús o coche, si no es la del aeropuerto. */
+  base?: { name: string; lat: number; lon: number };
   /** Texto que solo se ve al tocar cinco veces el título de Ajustes. No sale del móvil ni entra en las copias. */
   secret?: string;
 }

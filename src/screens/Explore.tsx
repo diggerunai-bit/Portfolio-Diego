@@ -4,7 +4,7 @@ import { airport, nearestAirport } from '../lib/airports';
 import { LEVELS, LEVEL_LABEL, money, nightlyCap } from '../lib/budget';
 import { dayLong, rangeLabel, today } from '../lib/dates';
 import { all, useLive, useSettings } from '../lib/db';
-import { activityLinks, essentialsLinks, flightLinks, foodLinks, stayLinks, transportLinks, type Link, type Query } from '../lib/links';
+import { activityLinks, essentialsLinks, flightLinks, foodLinks, landLinks, outdoorLinks, stayLinks, transportLinks, type Link, type Query } from '../lib/links';
 import type { AgentId, Kind, Level, Trip } from '../lib/types';
 import { AirportInput, CityInput, Empty, Field, go, NumberInput, toast, TripPicker } from '../ui/base';
 import { draft } from './Agents';
@@ -29,10 +29,10 @@ export function LinkRows({ links }: { links: Link[] }) {
 }
 
 const VIEWS = [
-  ['vuelos', 'Vuelos'], ['alojamiento', 'Alojamiento'], ['planes', 'Qué hacer'], ['comida', 'Comer'], ['transporte', 'Moverse'], ['util', 'Trámites'],
+  ['vuelos', 'Vuelos'], ['tierra', 'Tren, bus y coche'], ['alojamiento', 'Alojamiento'], ['planes', 'Qué hacer'], ['aire', 'Aire libre'], ['comida', 'Comer'], ['transporte', 'Moverse'], ['util', 'Trámites'],
 ] as const;
 type View = (typeof VIEWS)[number][0];
-const SAVE: Record<View, Kind> = { vuelos: 'vuelo', alojamiento: 'alojamiento', planes: 'actividad', comida: 'comida', transporte: 'transporte', util: 'otro' };
+const SAVE: Record<View, Kind> = { vuelos: 'vuelo', tierra: 'transporte', aire: 'actividad', alojamiento: 'alojamiento', planes: 'actividad', comida: 'comida', transporte: 'transporte', util: 'otro' };
 
 /** Tope por noche cuando el viaje no tiene presupuesto. Son filtros de búsqueda, no precios reales. */
 const NIGHT: Record<Level, number | undefined> = { mochilero: 40, medio: 90, comodo: 180, lujo: undefined };
@@ -109,7 +109,7 @@ export function Explore({ query }: { query: URLSearchParams }) {
     adults: form.adults || 1, currency, level: form.level, maxNight: form.night,
   };
   const ready = q.to.length > 1;
-  const links = { vuelos: flightLinks, alojamiento: stayLinks, planes: activityLinks, comida: foodLinks, transporte: transportLinks, util: essentialsLinks }[view];
+  const links = { vuelos: flightLinks, tierra: landLinks, aire: outdoorLinks, alojamiento: stayLinks, planes: activityLinks, comida: foodLinks, transporte: transportLinks, util: essentialsLinks }[view];
   const found = ready ? links(q) : [];
 
   const ask = () => {
@@ -119,6 +119,8 @@ export function Explore({ query }: { query: URLSearchParams }) {
     const level = LEVEL_LABEL[form.level].toLowerCase();
     const [agentId, text] = {
       vuelos: ['vuelos', `Busca vuelos ${origin ? `desde ${origin} ` : ''}a ${q.to}${when} ${who}. Nivel ${level}. Dame opciones baratas, equilibradas y cómodas, con precios actuales.`],
+      tierra: ['vuelos', `¿Cómo voy ${cities.from ? `de ${cities.from} ` : ''}a ${q.to} sin avión${when} ${who}? Nivel ${level}. Compara tren, autobús, coche y coche compartido: precio, duración y dónde comprar.`],
+      aire: ['actividades', `Rutas de montaña y planes al aire libre cerca de ${q.to}${when} ${who}. Nivel ${level}. Dime distancia, desnivel, dificultad, cómo llegar y qué mirar antes de ir.`],
       alojamiento: ['alojamiento', `Busca alojamiento en ${q.to}${when} ${who}${max}. Nivel ${level}. Dime la mejor zona y opciones concretas de distinto precio.`],
       planes: ['actividades', `¿Qué hacer en ${q.to}${when}? Nivel ${level}. Mezcla planes gratis y de pago, y di qué hay que reservar.`],
       comida: ['actividades', `¿Dónde comer en ${q.to}? Nivel ${level}. Dame sitios concretos, qué pedir y precio por persona.`],
@@ -224,7 +226,7 @@ export function Explore({ query }: { query: URLSearchParams }) {
         </Empty>
       ) : (
         <>
-          {view !== 'util' && view !== 'transporte' && (
+          {view !== 'util' && view !== 'transporte' && view !== 'tierra' && view !== 'aire' && (
             <div className="levels" role="radiogroup" aria-label="Presupuesto" style={{ marginTop: 16 }}>
               {LEVELS.map((l) => (
                 <button key={l} type="button" role="radio" aria-checked={l === form.level} onClick={() => up({ level: l, night: nightFor(l, trip) })}>
