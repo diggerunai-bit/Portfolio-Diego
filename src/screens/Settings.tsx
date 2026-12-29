@@ -10,6 +10,7 @@ import { addDemo } from '../lib/demo';
 import { bytes, shareFile } from '../lib/media';
 import type { Settings as SettingsData, Style, Theme } from '../lib/types';
 import { AirportInput, CityInput, Confirm, Field, go, Seg, Sheet, toast } from '../ui/base';
+import { testYoutube } from '../lib/videos';
 import { canInstall, install, isInstalled } from '../ui/install';
 
 const PREVIEW: Record<Style, { name: string; theme: string }> = {
@@ -88,9 +89,11 @@ export function StylePicker({ value, onChange }: { value: Style; onChange: (s: S
 export function SettingsScreen({ query }: { query: URLSearchParams }) {
   const s = useSettings();
   const ai = useRef<HTMLElement>(null);
+  const tube = useRef<HTMLElement>(null);
   const ready = !!s;
   useEffect(() => {
     if (ready && query.get('ver') === 'ia') ai.current?.scrollIntoView();
+    if (ready && query.get('ver') === 'youtube') tube.current?.scrollIntoView();
   }, [ready, query]);
   if (!s) return null;
   return (
@@ -161,6 +164,13 @@ export function SettingsScreen({ query }: { query: URLSearchParams }) {
         </div>
       </section>
 
+      <section className="section" ref={tube} style={{ scrollMarginTop: 20 }}>
+        <div className="section-head">
+          <h2>Vídeos de YouTube</h2>
+        </div>
+        <YoutubeForm saved={s.youtubeKey} />
+      </section>
+
       <Data />
 
       <section className="section">
@@ -168,7 +178,7 @@ export function SettingsScreen({ query }: { query: URLSearchParams }) {
           <h2>Créditos</h2>
         </div>
         <p className="muted small">
-          Precios de vuelos de Kiwi.com y de alojamiento de trivago. Actividades de GuruWalk. Horarios de tren y autobús de{' '}
+          Precios de vuelos de Kiwi.com y lastminute.com y de alojamiento de trivago. Actividades de GuruWalk. Vídeos de YouTube. Horarios de tren y autobús de{' '}
           <a className="link" href="https://transitous.org/sources/" target="_blank" rel="noopener noreferrer">
             Transitous
           </a>
@@ -344,7 +354,7 @@ function KeyForm({ saved }: { saved?: string }) {
       <p>
         Free y Pro no lo incluyen: hay que comprar saldo en la consola. Si dejas apagada la recarga automática, al acabarse el crédito los asistentes se paran y no se cobra nada más.
       </p>
-      <Field label="Clave">
+      <Field label="Clave de Claude">
         <input
           type="password"
           autoComplete="off"
@@ -367,6 +377,97 @@ function KeyForm({ saved }: { saved?: string }) {
       <button type="submit" className="btn primary" disabled={state.busy || !key.trim()}>
         {state.busy ? 'Comprobando…' : 'Conectar'}
       </button>
+    </form>
+  );
+}
+
+/** Opcional: con una clave gratuita de Google, los vídeos más vistos salen dentro de cada viaje. */
+function YoutubeForm({ saved }: { saved?: string }) {
+  const [key, set] = useState('');
+  const [state, setState] = useState<{ busy?: boolean; error?: string }>({});
+  const legal = (
+    <p className="muted small">
+      Al usarlo aceptas las{' '}
+      <a className="link" href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer">
+        condiciones de YouTube
+      </a>{' '}
+      y la{' '}
+      <a className="link" href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">
+        privacidad de Google
+      </a>
+      , que recibe el nombre del destino.
+    </p>
+  );
+  if (saved)
+    return (
+      <div className="card">
+        <p>
+          Conectado con la clave que acaba en <b className="num">{saved.slice(-4)}</b>. Se guarda solo en este móvil y no sale en las copias de seguridad.
+        </p>
+        <div className="row-btns">
+          <button type="button" className="btn sm" onClick={() => void saveSettings({ youtubeKey: undefined })}>
+            Quitar
+          </button>
+        </div>
+        {legal}
+      </div>
+    );
+  return (
+    <form
+      className="card"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const k = key.trim();
+        if (!k) return;
+        setState({ busy: true });
+        const error = await testYoutube(k);
+        setState({ error: error ?? undefined });
+        if (error) return;
+        await saveSettings({ youtubeKey: k });
+        toast('YouTube conectado');
+      }}
+    >
+      <p>Es opcional y gratis. Con una clave de Google, cada viaje enseña aquí dentro los vídeos con más visitas. Da para unas 100 búsquedas al día.</p>
+      <ol>
+        <li>
+          Entra con tu cuenta de Google, crea un proyecto si te lo pide y toca «Habilitar»:{' '}
+          <a className="link" href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener noreferrer">
+            abrir YouTube Data API v3 <ExternalLink size={14} aria-hidden />
+          </a>
+        </li>
+        <li>
+          Toca «Crear credenciales» y elige «Clave de API»:{' '}
+          <a className="link" href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer">
+            abrir credenciales <ExternalLink size={14} aria-hidden />
+          </a>
+          . Si te deja restringirla, elige solo «YouTube Data API v3».
+        </li>
+        <li>Copia la clave y pégala aquí abajo.</li>
+      </ol>
+      <Field label="Clave de YouTube">
+        <input
+          type="password"
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          placeholder="AIza…"
+          value={key}
+          onChange={(e) => {
+            setState({});
+            set(e.target.value);
+          }}
+          style={{ background: 'var(--bg)' }}
+        />
+      </Field>
+      {state.error && (
+        <p className="failed" role="alert">
+          {state.error}
+        </p>
+      )}
+      <button type="submit" className="btn primary" disabled={state.busy || !key.trim()}>
+        {state.busy ? 'Comprobando…' : 'Conectar YouTube'}
+      </button>
+      {legal}
     </form>
   );
 }

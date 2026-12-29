@@ -14,7 +14,9 @@ import { addDays, countdown, eachDay, phase, rangeLabel } from './dates';
 import { toICS } from './ics';
 import { activityLinks, flightLinks, foodLinks, landLinks, outdoorLinks, stayLinks, transportLinks, type Query } from './links';
 import { climb, effort, hikeText, isWild, pickHikes, sample, trace } from './outdoors';
-import { amount, findStays, rankFlights, rankStays, readReply, readStays } from './prices';
+import { airlineName } from './airlines';
+import { amount, cheapest, findFlights, findStays, rankFlights, rankStays, readLastminute, readReply, readStays, varied, type StayMemo } from './prices';
+import { findVideos, readVideos, testYoutube } from './videos';
 import { cleanTitle, confirmTours, findTours, fits, pickTours, readDates, shortlist, sureOnly, themeOf, tourCost, tourLink, type TourDay } from './tours';
 import { estimate, lastStretch, rankTrips, readItinerary, referenceDay, type Itinerary } from './routes';
 import type { Expense, Flight, Hike, Item, Leg, Ride, Stay, Tour, Trip } from './types';
@@ -479,6 +481,23 @@ describe('lo más barato posible', () => {
     const { list } = await findStays({ ...q, adults: 4 });
     expect(list.map((s) => [s.id, s.price / 3, s.rooms])).toEqual([['juntos', 60, 1], ['dos', 90, undefined], ['ambos', 95, undefined]]);
   });
+  it('no repite a trivago lo que ya se le preguntó mientras se buscaba cómo llegar', async () => {
+    const memo: StayMemo = new Map();
+    const asked = trivago([120, 60].map((night) => ({ id: `h${night}`, night, rooms: 1 })));
+    await findStays({ ...q, adults: 2, cap: 200 }, memo);
+    const n = asked.length;
+    expect((await findStays({ ...q, adults: 2, cap: 100 }, memo)).list[0]!.id).toBe('h60');
+    expect(asked).toHaveLength(n);
+    // Con otra llegada son otras noches: se pregunta de nuevo.
+    await findStays({ ...q, from: '2027-03-02', nights: 2, adults: 2 }, memo);
+    expect(asked.length).toBeGreaterThan(n);
+    // Un fallo no se queda guardado.
+    vi.stubGlobal('fetch', async () => new Response('', { status: 429 }));
+    const other: StayMemo = new Map();
+    await expect(findStays({ ...q, adults: 2 }, other)).rejects.toThrow(/saturado/);
+    trivago([{ id: 'x', night: 50, rooms: 1 }]);
+    expect((await findStays({ ...q, adults: 2 }, other)).list).toHaveLength(1);
+  });
   it('avisa si trivago no contesta y no pregunta de más si no hay nada', async () => {
     vi.stubGlobal('fetch', async () => new Response('', { status: 429 }));
     await expect(findStays({ ...q, adults: 2 })).rejects.toThrow(/saturado/);
@@ -605,5 +624,117 @@ describe('actividades', () => {
     const r = arrange(spots, ['d1', 'd2', 'd3'].map((date) => ({ date, hours: ['10:00', '12:00', '17:00'] })), { lat: 0, lon: 0 });
     expect(new Set(r.map((x) => x.date)).size).toBe(3);
     expect(r).toHaveLength(5);
+  });
+});
+
+describe('vuelos de varios buscadores', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const q = { from: 'MAD', to: ['CIA', 'FCO'], start: '2027-03-10', end: '2027-03-14', adults: 2, level: 'barato' as const, currency: 'EUR' };
+  const seg = (n: string, from: string, to: string, day: string) => ({ from, to, departure: `${day}T10:00:00+01:00`, arrival: `${day}T12:30:00+01:00`, duration_minutes: 150, stops: 0, flights: [n], cabin_bag_included: true, checked_bag_included: false });
+  const lm = (id: string, price: number, n = 'FR9676', to = 'CIA') => ({
+    proposal_id: id, airlines: [n.slice(0, 2)], total_price: price, currency: 'EUR', website_link: `https://www.es.lastminute.com/${id}`, legs: [seg(n, 'MAD', to, '2027-03-10'), seg(n, to, 'MAD', '2027-03-14')],
+  });
+  const kw = (id: string, price: number, n = 'FR9676', to = 'CIA') => {
+    const side = (from: string, dest: string, day: string) => ({
+      from, to: dest, departureTime: `${day}T10:00:00`, arrivalTime: `${day}T12:30:00`, durationSeconds: 9000, stops: 0, segments: [{ carrier: n.slice(0, 2), carrierName: 'Ryanair', flightNumber: n }],
+    });
+    return { id, price, bookingUrl: `https://kiwi.com/u/${id}`, outbound: side('MAD', to, '2027-03-10'), inbound: side(to, 'MAD', '2027-03-14') };
+  };
+  type Ask = (who: 'kiwi' | 'lastminute', args: Record<string, unknown>) => unknown;
+  const asked: { who: string; args: Record<string, unknown> }[] = [];
+  const serve = (reply: Ask) => {
+    asked.length = 0;
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      const who = url.includes('lastminute') ? 'lastminute' : 'kiwi';
+      const args = JSON.parse(init.body as string).params.arguments;
+      asked.push({ who, args });
+      const s = reply(who, args);
+      return s === undefined ? new Response('', { status: 500 }) : new Response(JSON.stringify({ result: { structuredContent: s } }));
+    });
+  };
+
+  it('lee los de lastminute.com con la hora de cada aeropuerto y el nombre de la aerolínea', () => {
+    const [f, ...rest] = readLastminute({ flights: [lm('a', 120, 'VY6100'), { ...lm('b', 50), website_link: 'javascript:alert(1)' }, { ...lm('c', 50), legs: [lm('c', 1).legs[0]!] }] }, q, () => 1);
+    expect(rest).toEqual([]);
+    expect(f).toMatchObject({ price: 120, seller: 'lastminute.com', link: 'https://www.es.lastminute.com/a', bags: { small: 2, cabin: 2, hold: 0 }, out: { dep: '2027-03-10T10:00', arr: '2027-03-10T12:30', airlines: 'Vueling', numbers: 'VY6100' } });
+    expect(readLastminute(undefined, q, () => 1)).toEqual([]);
+    expect(airlineName('??')).toBe('Aerolínea ??');
+  });
+
+  it('del mismo vuelo se queda el más barato, lo venda quien lo venda', () => {
+    const one = readLastminute({ flights: [lm('a', 90), lm('b', 70, 'IB100')] }, q, () => 1);
+    const other = one.map((f) => ({ ...f, id: `k${f.id}`, seller: 'Kiwi.com', price: 80 }));
+    expect(cheapest([...other, ...one]).map((f) => `${f.seller} ${f.price}`)).toEqual(['Kiwi.com 80', 'lastminute.com 70']);
+  });
+
+  it('pregunta a los dos a la vez, en todos los aeropuertos', async () => {
+    serve((who, a) => (who === 'kiwi' ? { itineraries: [kw('k', 100)] } : { success: true, flights: a.arrival === 'CIA' ? [lm('a', 88)] : [lm('f', 95, 'IB100', 'FCO')] }));
+    const list = await findFlights(q);
+    expect(list.map((f) => [f.seller, f.price, f.out.to])).toEqual([['lastminute.com', 88, 'CIA'], ['lastminute.com', 95, 'FCO']]); // El de Kiwi.com era el mismo, a 100.
+    expect(asked.filter((x) => x.who === 'lastminute').map((x) => x.args.arrival)).toEqual(['CIA', 'FCO']);
+    expect(asked[asked.length - 1]!.args).toMatchObject({ start_date: '2027-03-10', end_date: '2027-03-14', adults: 2, sort: 'price' });
+  });
+
+  it('si uno falla vale el otro, y solo avisa si no contesta ninguno', async () => {
+    serve((who) => (who === 'kiwi' ? undefined : { success: true, flights: [lm('a', 88)] }));
+    expect((await findFlights(q)).map((f) => f.price)).toEqual([88]);
+    serve((who) => (who === 'kiwi' ? { itineraries: [kw('k', 100)] } : undefined));
+    expect((await findFlights(q)).map((f) => f.seller)).toEqual(['Kiwi.com']);
+    serve((who) => (who === 'kiwi' ? undefined : { success: false, error: 'HTTP 422' }));
+    await expect(findFlights(q)).rejects.toThrow(/Kiwi/);
+    serve((who) => (who === 'kiwi' ? { itineraries: [] } : { success: false, error: 'HTTP 422' }));
+    expect(await findFlights(q)).toEqual([]);
+  });
+
+  it('en vuelos largos no pierde tiempo con aeropuertos pequeños', async () => {
+    serve((who) => (who === 'kiwi' ? { itineraries: [] } : { success: true, flights: [] }));
+    await findFlights({ ...q, to: ['JFK', 'LGA', 'EWR', 'HPN', 'ISP'] });
+    expect(asked.filter((x) => x.who === 'lastminute').map((x) => x.args.arrival)).toEqual(['JFK', 'LGA', 'EWR']);
+    expect(asked.find((x) => x.who === 'kiwi')!.args.flyTo).toMatch(/HPN/);
+  });
+});
+
+describe('variedad de vuelos', () => {
+  const fly = (id: string, airlines: string): Flight => ({ id, price: 1, currency: 'EUR', rate: 1, link: '', bags: { small: 1, cabin: 0, hold: 0 }, out: { from: 'A', to: 'B', dep: '', arr: '', minutes: 1, stops: 0, airlines, numbers: '' } });
+  it('no llena la lista con una sola aerolínea si hay más, y conserva el orden', () => {
+    const list = [...'abcdef'].map((x) => fly(x, 'Iberia')).concat(fly('g', 'Delta'), fly('h', 'KLM'));
+    expect(varied(list, 5).map((f) => f.id)).toEqual(['a', 'b', 'c', 'g', 'h']);
+    expect(varied(list.slice(0, 6), 5).map((f) => f.id)).toEqual(['a', 'b', 'c', 'd', 'e']);
+  });
+});
+
+describe('vídeos', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const video = (id: string, title: string, views: number, url = `https://i.ytimg.com/vi/${id}/mq.jpg`) => ({ id, snippet: { title, channelTitle: 'Canal', publishedAt: '2025-04-01T10:00:00Z', thumbnails: { medium: { url } } }, statistics: { viewCount: String(views) } });
+
+  it('ordena por visitas y deja fuera los que no hablan del sitio', () => {
+    const list = readVideos([video('a', 'Qué ver en CÁDIZ', 10), video('b', 'Un éxito mundial', 9e8), video('c', 'Cadiz en 3 días', 500), video('d', 'Cádiz barato', 50, 'https://malo.example/x.jpg')], 'Cádiz, Andalucía');
+    expect(list.map((v) => [v.id, v.views])).toEqual([['c', 500], ['d', 50], ['a', 10]]);
+    expect(list[1]!.thumb).toBeUndefined();
+    expect(list[0]).toMatchObject({ title: 'Cadiz en 3 días', channel: 'Canal', year: 2025 });
+    // Con muy pocos que lo nombren, mejor enseñar lo que diga YouTube.
+    expect(readVideos([video('a', 'Kioto', 1), video('b', 'Japan travel', 5)], 'Kioto')).toHaveLength(2);
+  });
+
+  it('pide los más vistos y explica qué pasa si la clave no vale', async () => {
+    const urls: URL[] = [];
+    vi.stubGlobal('fetch', async (u: string) => {
+      urls.push(new URL(u));
+      return new Response(JSON.stringify(u.includes('/search') ? { items: [{ id: { videoId: 'a' } }, { id: {} }] } : { items: [video('a', 'Qué ver en Cádiz', 7)] }));
+    });
+    expect((await findVideos('Cádiz, Andalucía', 'K')).map((v) => v.id)).toEqual(['a']);
+    expect(Object.fromEntries(urls[0]!.searchParams)).toMatchObject({ q: 'qué ver en Cádiz', order: 'viewCount', type: 'video', key: 'K' });
+    expect(urls[1]!.searchParams.get('id')).toBe('a');
+    const fail = (status: number, reason: string) => vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ error: { message: reason } }), { status }));
+    for (const [status, reason, text] of [[400, 'API key not valid. Please pass a valid API key.', /no reconoce/], [403, 'SERVICE_DISABLED', /habilitar/], [403, 'API_KEY_HTTP_REFERRER_BLOCKED', /restricción/], [403, 'quotaExceeded', /límite/], [500, 'x', /500/]] as const) {
+      fail(status, reason);
+      expect(await testYoutube('K')).toMatch(text);
+    }
+  });
+
+  it('enlaza las búsquedas ya hechas en YouTube y TikTok', () => {
+    const links = activityLinks({ to: 'San Sebastián, País Vasco', adults: 2, currency: 'EUR', level: 'barato' } as Query);
+    expect(links[0]!.url).toBe('https://www.youtube.com/results?search_query=qu%C3%A9%20ver%20en%20San%20Sebasti%C3%A1n&sp=CAM%253D');
+    expect(links[1]!.url).toBe('https://www.tiktok.com/search?q=qu%C3%A9%20hacer%20en%20San%20Sebasti%C3%A1n');
   });
 });

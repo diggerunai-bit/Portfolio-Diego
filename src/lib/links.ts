@@ -113,9 +113,18 @@ export function stayLinks(q: Query): Link[] {
   return out;
 }
 
+export const cityOf = (destination: string) => destination.split(',')[0]!.trim();
+/** `sp=CAM%3D` es «ordenar por visualizaciones» en el buscador de YouTube. */
+export const youtubeUrl = (q: string) => `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}&sp=CAM%253D`;
+export const tiktokUrl = (q: string) => `https://www.tiktok.com/search?q=${encodeURIComponent(q)}`;
+export const youtubeQuery = (destination: string) => `qué ver en ${cityOf(destination)}`;
+export const tiktokQuery = (destination: string) => `qué hacer en ${cityOf(destination)}`;
+
 export function activityLinks(q: Query): Link[] {
   const free = thrifty(q.level) || q.level === 'medio';
   return [
+    { name: 'YouTube', hint: 'Los vídeos con más visitas', url: youtubeUrl(youtubeQuery(q.to)) },
+    { name: 'TikTok', hint: 'Vídeos con ideas de qué hacer', url: tiktokUrl(tiktokQuery(q.to)) },
     ...(free ? [{ name: 'Free tours', hint: 'Visitas guiadas a la voluntad', url: google(`free tour ${q.to} en español`) }] : []),
     {
       name: 'GetYourGuide',
@@ -172,6 +181,8 @@ export function landLinks(q: Query): Link[] {
 }
 export function outdoorLinks(q: Query): Link[] {
   return [
+    { name: 'YouTube', hint: 'Los vídeos de rutas con más visitas', url: youtubeUrl(`rutas y naturaleza en ${q.to}`) },
+    { name: 'TikTok', hint: 'Vídeos de rutas y sitios naturales', url: tiktokUrl(`rutas y naturaleza en ${q.to}`) },
     { name: 'Wikiloc', hint: 'Rutas con recorrido y fotos', url: google(`site:es.wikiloc.com rutas senderismo ${q.to}`) },
     { name: 'Parques naturales', hint: 'Accesos, permisos y centros de visitantes', url: google(`parques naturales cerca de ${q.to} centro de visitantes`) },
     { name: 'Playas, ríos y cascadas', hint: 'Dónde bañarse', url: mapsSearch(`cascadas y zonas de baño natural cerca de ${q.to}`) },

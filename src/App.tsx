@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useState } from 'react';
 import { AGENTS } from './lib/agents';
 import { useSettings } from './lib/db';
 import type { AgentId, Settings } from './lib/types';
+import { dropOldVideos } from './lib/videos';
 import { Agents, ChatScreen } from './screens/Agents';
 import { Explore } from './screens/Explore';
 import { Memories } from './screens/Memories';
@@ -36,6 +37,7 @@ const NAV = [
 
 export function App() {
   const settings = useSettings();
+  useEffect(() => void dropOldVideos(), []);
   const { parts, query } = useRoute();
   useTheme(settings);
   const [a = '', b, c] = parts;

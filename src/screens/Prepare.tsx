@@ -1,14 +1,16 @@
-import { ArrowUpRight, Bus, CalendarDays, Car, Check, ChevronRight, CircleAlert, FileCheck, Luggage, Mountain, Plane, Plus, RefreshCw, Ticket, TrainFront, UtensilsCrossed } from 'lucide-react';
+import { ArrowUpRight, Bus, CalendarDays, Car, Check, ChevronRight, CircleAlert, FileCheck, Luggage, Mountain, Plane, Play, Plus, RefreshCw, Sparkles, Ticket, TrainFront, UtensilsCrossed } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { addHike, addTour, addWild, arrivals, chooseFlight, chooseRide, chooseStay, goCap, isSeeking, leftText, markBooked, missingData, planTrip, progressOf, searchKey, seekHikes, startPoint, stayNote, type Arrival } from '../lib/autoplan';
 import { money, summarize } from '../lib/budget';
 import { dayShort, daysBetween, eachDay, localISO, today } from '../lib/dates';
 import { get, ofTrip, put, useLive, useSettings } from '../lib/db';
-import { drivingRoute, rome2rio, sharedRide } from '../lib/links';
+import { cityOf, drivingRoute, rome2rio, sharedRide, tiktokQuery, tiktokUrl, youtubeQuery, youtubeUrl } from '../lib/links';
 import { hikeText, hikeTitle } from '../lib/outdoors';
 import { TIP } from '../lib/tours';
 import type { Flight, Hike, Item, Kind, Leg, Ride, Search, Sight, Stay, Step, StepId, Tour, Trip, Way } from '../lib/types';
-import { KindIcon, Seg, toast } from '../ui/base';
+import { reloadVideos } from '../lib/videos';
+import { go, KindIcon, Seg, toast } from '../ui/base';
+import { draft } from './Agents';
 
 /* Preparar: se apunta lo que se quiere hacer y la app busca cómo llegar, dónde dormir y qué ver, y rellena el plan. */
 
@@ -139,6 +141,7 @@ export function PrepareTab({ trip, onEditTrip }: { trip: Trip; onEditTrip: () =>
             />
           </Part>
           {trip.level === 'barato' && trip.start && <Doing trip={trip} tours={s.tours} items={items} onSearch={start} />}
+          <Videos trip={trip} s={s} connected={!!settings?.youtubeKey} />
           {trip.outdoors && s.wild && <Outdoors trip={trip} hikes={s.hikes ?? []} wild={s.wild.slice(0, 8)} items={items} wait={s.dry ? (seeking ? 'busca' : 'falta') : undefined} onSeek={seek} />}
           <section className="section">
             <div className="section-head">
@@ -153,7 +156,7 @@ export function PrepareTab({ trip, onEditTrip }: { trip: Trip; onEditTrip: () =>
             </div>
           </section>
           <p className="muted small" style={{ marginTop: 16 }}>
-            Precios de Kiwi.com y trivago vistos {seenAt(s.at)}. Cambian a menudo: confírmalos antes de pagar. Bitácora no reserva ni cobra. Las horas de las visitas son orientativas.
+            Precios de Kiwi.com, lastminute.com y trivago vistos {seenAt(s.at)}. Cambian a menudo: confírmalos antes de pagar. Bitácora no reserva ni cobra. Las horas de las visitas son orientativas.
           </p>
         </>
       )}
@@ -303,7 +306,7 @@ function Going({ trip, s }: { trip: Trip; s: Search }) {
           list={s.flights}
           chosen={s.flight}
           row={(f, on) => <FlightRow key={f.id} f={f} trip={trip} main={on} onPick={on ? undefined : () => pick(chooseFlight(trip.id, f.id))} />}
-          book={(f) => <Book link={f.link} where="Kiwi.com" onBooked={() => void markBooked(trip.id, 'llegar')} />}
+          book={(f) => <Book link={f.link} where={f.seller ?? 'Kiwi.com'} onBooked={() => void markBooked(trip.id, 'llegar')} />}
         />
       ) : (
         <Options
@@ -331,6 +334,13 @@ function Going({ trip, s }: { trip: Trip; s: Search }) {
             );
           }}
         />
+      )}
+      {way === 'avion' && s.flights.length > 0 && (
+        <a className="hint" href={`#/buscar?viaje=${trip.id}&ver=vuelos`} style={{ marginTop: 10 }}>
+          <Plane size={19} />
+          <span>Comparar también en Google Flights, Skyscanner y Kayak</span>
+          <ChevronRight size={18} />
+        </a>
       )}
       {rides.length > 0 && (
         <p className="muted small" style={{ marginTop: 10 }}>
@@ -524,6 +534,92 @@ function Doing({ trip, tours, items, onSearch }: { trip: Trip; tours?: Tour[]; i
     </section>
   );
 }
+/** Qué enseñan los vídeos con más visitas. Los datos de YouTube se enseñan tal cual, como piden sus normas. */
+function Videos({ trip, s, connected }: { trip: Trip; s: Search; connected: boolean }) {
+  const [all, setAll] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const list = s.videos ?? [];
+  const place = cityOf(trip.destination);
+  const load = () => {
+    setBusy(true);
+    void reloadVideos(trip.id, trip.destination).finally(() => setBusy(false));
+  };
+  return (
+    <section className="section" aria-label="Vídeos">
+      <div className="section-head">
+        <h2>Vídeos con más visitas</h2>
+      </div>
+      {list.length > 0 && (
+        <>
+          <p className="muted small" style={{ marginBottom: 10 }}>De YouTube, sobre {place}</p>
+          <div className="rows cards">
+            {(all ? list : list.slice(0, 4)).map((v) => (
+              <a key={v.id} className="row video" href={`https://www.youtube.com/watch?v=${encodeURIComponent(v.id)}`} target="_blank" rel="noopener noreferrer">
+                <span className="still">{v.thumb ? <img src={v.thumb} alt="" loading="lazy" /> : <Play size={20} />}</span>
+                <span className="what">
+                  <b>{v.title}</b>
+                  <small>
+                    {v.views.toLocaleString('es')} visualizaciones · {v.channel} · {v.year}
+                  </small>
+                </span>
+              </a>
+            ))}
+          </div>
+          {list.length > 4 && (
+            <button type="button" className="link more" onClick={() => setAll(!all)}>
+              {all ? 'Ver menos' : `Ver más vídeos (${list.length - 4})`}
+            </button>
+          )}
+        </>
+      )}
+      {connected && s.videos && !list.length && <p className="muted" style={{ marginBottom: 10 }}>YouTube no tiene vídeos de {place}.</p>}
+      {connected && s.videoError && <p className="warned small" style={{ marginBottom: 10 }}>{s.videoError}.</p>}
+      <div className="hints" style={{ margin: list.length ? '10px 0 0' : 0 }}>
+        {connected && !s.videos && (
+          <button type="button" className="hint" disabled={busy} onClick={load}>
+            <RefreshCw size={18} />
+            <span>{busy ? 'Buscando vídeos…' : 'Ver aquí los vídeos de YouTube'}</span>
+          </button>
+        )}
+        <a className="hint" href={youtubeUrl(youtubeQuery(trip.destination))} target="_blank" rel="noopener noreferrer">
+          <Play size={19} />
+          <span>YouTube: los más vistos de {place}</span>
+          <ArrowUpRight size={18} />
+        </a>
+        <a className="hint" href={tiktokUrl(tiktokQuery(trip.destination))} target="_blank" rel="noopener noreferrer">
+          <Play size={19} />
+          <span>TikTok: qué hacer en {place}</span>
+          <ArrowUpRight size={18} />
+        </a>
+        <button
+          type="button"
+          className="hint"
+          onClick={() => {
+            draft.text = `Busca vídeos de TikTok y YouTube con muchas visitas sobre qué hacer en ${place}. Dime qué sitios y planes recomiendan más, con el enlace a cada vídeo y sus visitas si las encuentras. No te inventes ningún vídeo.`;
+            go(`/asistentes/actividades?viaje=${trip.id}`);
+          }}
+        >
+          <Sparkles size={19} />
+          <span>Que Claude mire qué recomiendan esos vídeos</span>
+          <ChevronRight size={18} />
+        </button>
+      </div>
+      <p className="muted small" style={{ marginTop: 10 }}>
+        Si ves algo que te guste, escríbelo arriba, en Apuntes, y busca otra vez: lo meto en tu plan.
+        {!connected && (
+          <>
+            {' '}
+            Para ver los de YouTube aquí dentro,{' '}
+            <a className="link" href="#/ajustes?ver=youtube">
+              conéctalo en Ajustes
+            </a>
+            .
+          </>
+        )}
+      </p>
+    </section>
+  );
+}
 function OutRow({ title, text, url, thumb, item, icon = <Mountain size={20} />, onAdd }: { title: string; text: string; url: string; thumb?: string; item?: Item; icon?: ReactNode; onAdd: () => Promise<unknown> }) {
   const [lost, setLost] = useState(false);
   return (
@@ -610,6 +706,7 @@ function FlightRow({ f, trip, main, onPick }: { f: Flight; trip: Trip; main: boo
             {legMore(l)}
           </small>
         ))}
+        {!main && f.seller && <small>En {f.seller}</small>}
         {main && <small>{f.bags.hold ? 'Con maleta facturada' : f.bags.cabin ? 'Con maleta de cabina' : 'Solo bolso pequeño incluido'}</small>}
       </span>
       <Price o={f} trip={trip} more={trip.travellers > 1 ? `para ${trip.travellers}` : f.back ? 'ida y vuelta' : ''} />

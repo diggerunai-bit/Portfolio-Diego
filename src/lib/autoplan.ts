@@ -6,8 +6,9 @@ import { del, emit, get, getSettings, ofTrip, put, putAll, uid } from './db';
 import { shrink } from './media';
 import { findHikes, findNature, hikeText, hikeTitle } from './outdoors';
 import { packingTemplates } from './packing';
-import { airportsFor, findFlights, findStays } from './prices';
+import { airportsFor, findFlights, findStays, varied, type StayMemo } from './prices';
 import { findRides, lastStretch, wayScore } from './routes';
+import { videosFor } from './videos';
 import { confirmTours, findTours, pickTours, sureOnly, TIP, tourCost, tourLink, type TourDay, type TourPick } from './tours';
 import type { Flight, Hike, Item, Kind, Leg, Level, Ride, Search, Sight, Stay, Step, StepId, Tour, Trip, Way } from './types';
 
@@ -162,7 +163,7 @@ export function flightItems(trip: Trip, f: Flight): Item[] {
       ...extra,
     });
   const price = { price: f.price, currency: f.currency, rate: f.rate };
-  const total = `Precio de Kiwi.com para ${people(trip.travellers)}${f.back ? ', ida y vuelta' : ''}, visto el ${dayShort(today())}`;
+  const total = `Precio de ${f.seller ?? 'Kiwi.com'} para ${people(trip.travellers)}${f.back ? ', ida y vuelta' : ''}, visto el ${dayShort(today())}`;
   return [one(f.out, { ...price, notes: [note(f.out), leftText(trip, f.out), total].filter(Boolean).join('\n') }), ...(f.back ? [one(f.back, { notes: `${note(f.back)}\nEl precio está en la ida` })] : [])];
 }
 /** Aviso cuando se llega lejos del destino: ese tramo no está en el precio ni en el tiempo. */
@@ -518,7 +519,7 @@ async function goStep(trip: Trip): Promise<Going> {
   await replace(trip, ['vuelo', 'transporte'], best.flight ? flightItems(trip, best.flight) : rideItems(trip, best.ride!));
   const text = best.flight ? flightText(trip, best.flight) : rideText(trip, best.ride!);
   const missed = trip.by && trip.by !== best.way ? `No hay ${NAMES[trip.by]} para ese trayecto. ` : '';
-  return { step: { state: missed ? 'falta' : 'hecho', text: missed + text }, flights: flights.slice(0, 6), rides, way: best.way };
+  return { step: { state: missed ? 'falta' : 'hecho', text: missed + text }, flights: varied(flights, 6), rides, way: best.way };
 }
 const NAMES: Record<Way, string> = { avion: 'vuelos', tren: 'trenes', bus: 'autobuses', coche: 'carretera' };
 const cost = (o: { price: number; rate: number }) => o.price * o.rate;
@@ -543,7 +544,17 @@ const thumb = async (s: Stay): Promise<Stay> => {
   }
 };
 
-async function stayStep(trip: Trip): Promise<{ step: Step; stays: Stay[] }> {
+/** Empieza a preguntar por el alojamiento sin saber aún cómo se llega: casi siempre las noches son las del viaje. */
+async function headStart(trip: Trip, memo: StayMemo) {
+  const n = nights(trip);
+  if (!n || trip.start! < today() || (await mine(trip.id)).some((i) => i.kind === 'alojamiento')) return;
+  await findStays({
+    lat: trip.lat!, lon: trip.lon!, from: trip.start!, to: trip.end!, nights: n, adults: trip.travellers, level: trip.level, currency: trip.currency,
+    // El tope más alto que puede tocar: si luego es menor, sirve la misma lista.
+    cap: stayCap(trip, 0, n),
+  }, memo);
+}
+async function stayStep(trip: Trip, memo?: StayMemo): Promise<{ step: Step; stays: Stay[] }> {
   const none = (state: Step['state'], text: string) => ({ step: { state, text }, stays: [] });
   const items = await ofTrip('items', trip.id);
   const own = await mine(trip.id);
@@ -561,7 +572,7 @@ async function stayStep(trip: Trip): Promise<{ step: Step; stays: Stay[] }> {
   const { list, over } = await findStays({
     lat: trip.lat!, lon: trip.lon!, from: gap.from, to: gap.to, nights: n, adults: trip.travellers, level: trip.level, currency: trip.currency,
     cap: cap === undefined ? undefined : Math.max(cap, 1),
-  });
+  }, memo);
   if (!list.length) {
     await replace(trip, ['alojamiento'], []);
     return none('falta', 'trivago no tiene nada para esas fechas');
@@ -616,6 +627,7 @@ export async function planTrip(tripId: string): Promise<void> {
     const prev = await get('searches', tripId);
     if (prev?.key && where(prev.key) !== where(result.key)) await replace(t, ['vuelo', 'transporte', 'alojamiento', 'actividad', 'comida'], []);
 
+    const watching = videosFor(t.destination);
     const packing = pack(t).catch(failed).then((s) => set('maleta', s));
     if (!t.start) {
       const wait: Step = { state: 'falta', text: 'Faltan las fechas' };
@@ -644,6 +656,8 @@ export async function planTrip(tripId: string): Promise<void> {
       const from = t.start < today() ? today() : t.start;
       const doing = t.level !== 'barato' ? undefined
         : findTours({ destination: t.destination, lat: t.lat!, lon: t.lon!, start: from, end: t.end ?? t.start, people: t.travellers, currency: t.currency }).catch(() => undefined);
+      const memo: StayMemo = new Map();
+      headStart(t, memo).catch(() => undefined);
       // Primero cómo se llega: de su precio y su hora dependen el tope para dormir y la primera noche.
       await goStep(t).then(({ step, flights, rides, way }) => {
         const r = result!;
@@ -652,7 +666,7 @@ export async function planTrip(tripId: string): Promise<void> {
         r.ride = rides.find((x) => x.mode === way)?.id;
         set('vuelo', step);
       }).catch((e: unknown) => set('vuelo', failed(e)));
-      await stayStep(t).then(({ step, stays }) => {
+      await stayStep(t, memo).then(({ step, stays }) => {
         result!.stays = stays;
         result!.stay = stays[0]?.id;
         set('alojamiento', step);
@@ -670,6 +684,7 @@ export async function planTrip(tripId: string): Promise<void> {
       );
     }
     await packing;
+    Object.assign(result, await watching);
   } catch (e) {
     for (const id of Object.keys(steps) as StepId[]) if (steps[id].state === 'busca') steps[id] = failed(e);
     result ??= { id: tripId, tripId, at: Date.now(), key: '', steps, flights: [], stays: [], sights: [] };

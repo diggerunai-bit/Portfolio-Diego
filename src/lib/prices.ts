@@ -1,14 +1,16 @@
+import { airlineName } from './airlines';
 import { airports, distanceKm } from './airports';
 import { NetError, rate } from './api';
 import { parseNumber } from './budget';
 import type { Flight, Leg, Level, Stay } from './types';
 
 /*
- * Vuelos de Kiwi.com y alojamiento de trivago, con precios del momento.
+ * Vuelos de Kiwi.com y lastminute.com y alojamiento de trivago, con precios del momento.
  * Son sus buscadores públicos para asistentes (protocolo MCP): sin clave y accesibles desde el navegador.
  * Las condiciones de Kiwi.com no permiten el uso comercial.
  */
 const KIWI = 'https://mcp.kiwi.com';
+const LASTMINUTE = 'https://mcp.lastminute.com/mcp';
 const TRIVAGO = 'https://mcp.trivago.com/mcp';
 
 interface ToolResult {
@@ -17,13 +19,13 @@ interface ToolResult {
   structuredContent?: Record<string, unknown>;
 }
 
-export async function callTool(url: string, who: string, name: string, args: Record<string, unknown>): Promise<ToolResult> {
+export async function callTool(url: string, who: string, name: string, args: Record<string, unknown>, wait = 45000): Promise<ToolResult> {
   const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
   let r: Response;
   let text: string;
   try {
     r = await fetch(url, {
-      method: 'POST', body, signal: AbortSignal.timeout(45000),
+      method: 'POST', body, signal: AbortSignal.timeout(wait),
       headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
     });
     text = await r.text();
@@ -94,7 +96,7 @@ interface KiwiTrip {
 const leg = (l: KiwiLeg): Leg => ({
   from: l.from, to: l.to, dep: l.departureTime.slice(0, 16), arr: l.arrivalTime.slice(0, 16),
   minutes: Math.round(l.durationSeconds / 60), stops: l.stops,
-  airlines: [...new Set(l.segments.map((s) => s.carrierName))].join(' y '),
+  airlines: [...new Set(l.segments.map((s) => airlineName(s.carrier, s.carrierName)))].join(' y '),
   numbers: l.segments.map((s) => s.flightNumber).join(', '),
 });
 const dmy = (iso: string) => iso.split('-').reverse().join('/');
@@ -112,21 +114,93 @@ async function kiwi(q: FlightQuery, cabin: 'M' | 'C', direct = false, currency =
   const fx = await rate(paid, q.currency);
   return list.map((i) => ({
     id: i.id, price: i.price, currency: paid, rate: fx, link: i.bookingUrl, out: leg(i.outbound), back: i.inbound && leg(i.inbound),
-    bags: { small: i.baggage?.personalItem ?? 0, cabin: i.baggage?.cabinBag ?? 0, hold: i.baggage?.checkedBag ?? 0 },
+    seller: 'Kiwi.com', bags: { small: i.baggage?.personalItem ?? 0, cabin: i.baggage?.cabinBag ?? 0, hold: i.baggage?.checkedBag ?? 0 },
   }));
 }
 
 export async function findFlights(q: FlightQuery): Promise<Flight[]> {
-  if (q.adults > 9) throw new NetError('Kiwi.com busca para 9 personas como máximo');
+  if (q.adults > 9) throw new NetError('Los buscadores de vuelos llegan a 9 personas como máximo');
   if (q.level === 'lujo') {
     // En lujo se mira primero business; si no cabe en el presupuesto, turista.
-    const first = await kiwi(q, 'C');
+    const first = await kiwi(q, 'C').catch((): Flight[] => []);
     if (first.length && (!q.cap || Math.min(...first.map((f) => f.price * f.rate)) <= q.cap)) return rankFlights(first, q.level, q.cap);
   }
-  // Solo manda los 15 que le parecen mejores, casi siempre los baratos: los directos se piden aparte.
-  const [any, direct] = await Promise.all([kiwi(q, 'M'), kiwi(q, 'M', true).catch((): Flight[] => [])]);
-  const all = new Map([...any, ...direct].map((f) => [f.id, f]));
-  return rankFlights([...all.values()], q.level, q.cap);
+  // Ningún buscador tiene todas las aerolíneas ni siempre el mejor precio: se pregunta a los dos a la vez y vale con que conteste uno.
+  let failure: unknown;
+  const [any, direct, ...more] = await Promise.all([
+    kiwi(q, 'M').catch((e: unknown): Flight[] => ((failure = e), [])),
+    // Kiwi.com solo manda los 15 que le parecen mejores, casi siempre los baratos: los directos se piden aparte.
+    kiwi(q, 'M', true).catch((): Flight[] => []),
+    ...(await worth(q.from, q.to)).map((to) => lastminute(q, to).catch((): Flight[] => [])),
+  ]);
+  const list = cheapest([...any, ...direct, ...more.flat()]);
+  if (!list.length && failure) throw failure;
+  return rankFlights(list, q.level, q.cap);
+}
+
+interface LastminuteFlight {
+  proposal_id: string;
+  total_price: number;
+  currency: string;
+  website_link: string;
+  legs: { from: string; to: string; departure: string; arrival: string; duration_minutes: number; stops: number; flights: string[]; checked_bag_included?: boolean; cabin_bag_included?: boolean }[];
+}
+export function readLastminute(s: { success?: boolean; flights?: LastminuteFlight[] } | undefined, q: Pick<FlightQuery, 'end' | 'adults' | 'currency'>, fx: (from: string) => number): Flight[] {
+  const one = (l: LastminuteFlight['legs'][number]): Leg => ({
+    // Las horas llevan su zona detrás: lo que cuenta es la del reloj de cada aeropuerto.
+    from: l.from, to: l.to, dep: l.departure.slice(0, 16), arr: l.arrival.slice(0, 16), minutes: l.duration_minutes, stops: l.stops,
+    airlines: [...new Set(l.flights.map((n) => airlineName(n.slice(0, 2))))].join(' y '), numbers: l.flights.join(', '),
+  });
+  return (s?.flights ?? [])
+    .filter((f) => f.total_price > 0 && safe(f.website_link) && f.legs.length === (q.end ? 2 : 1))
+    .map((f) => ({
+      id: `lm-${f.proposal_id}`, price: f.total_price, currency: f.currency, rate: fx(f.currency), link: f.website_link, seller: 'lastminute.com', out: one(f.legs[0]!), back: f.legs[1] && one(f.legs[1]),
+      bags: { small: q.adults, cabin: f.legs.every((l) => l.cabin_bag_included) ? q.adults : 0, hold: f.legs.every((l) => l.checked_bag_included) ? q.adults : 0 },
+    }));
+}
+/**
+ * lastminute.com busca aeropuerto a aeropuerto. En vuelos largos tarda más y a los pequeños solo se llega con escala: se dejan fuera.
+ * En los cortos se mira en todos, que en Ciampino, Beauvais o Charleroi es donde están los baratos.
+ */
+async function worth(from: string, to: string[]): Promise<string[]> {
+  const all = await airports().catch(() => []);
+  const [a, b] = [from, to[0]].map((c) => all.find((x) => x.code === c));
+  if (!a || !b || distanceKm(a.lat, a.lon, b.lat, b.lon) < 4000) return to;
+  return to.filter((c, i) => !i || all.find((x) => x.code === c)?.large);
+}
+async function lastminute(q: FlightQuery, to: string): Promise<Flight[]> {
+  // Tarda de uno a seis segundos, y hasta diez en vuelos largos. Si se atasca, no se le espera más.
+  const r = await callTool(LASTMINUTE, 'lastminute.com', 'search_flights', {
+    departure: q.from, arrival: to, start_date: q.start, ...(q.end ? { end_date: q.end } : {}), adults: q.adults, language: 'es', sort: 'price', max_results: 20,
+  }, 12000);
+  const s = r.structuredContent as Parameters<typeof readLastminute>[0];
+  const paid = s?.flights?.[0]?.currency;
+  const fx = paid ? await rate(paid, q.currency) : 1;
+  return readLastminute(s, q, () => fx);
+}
+
+const sameFlight = (f: Flight) => [f.out, f.back].map((l) => l && `${l.numbers.replace(/\s|(?<=^|,|\D)0+(?=\d)/g, '')} ${l.dep}`).join('|');
+/** Los `n` primeros, sin que una sola aerolínea con muchos horarios tape a las demás. */
+export function varied(list: Flight[], n: number): Flight[] {
+  const count = new Map<string, number>();
+  const nth = (f: Flight) => {
+    const k = (count.get(f.out.airlines) ?? 0) + 1;
+    count.set(f.out.airlines, k);
+    return k;
+  };
+  const extra = new Set(list.filter((f) => nth(f) > 2));
+  const keep = new Set([...list.filter((f) => !extra.has(f)), ...extra].slice(0, n));
+  return list.filter((f) => keep.has(f));
+}
+/** El mismo vuelo sale en varios sitios: se queda el de menor precio. */
+export function cheapest(list: Flight[]): Flight[] {
+  const best = new Map<string, Flight>();
+  for (const f of list) {
+    const key = sameFlight(f);
+    const had = best.get(key);
+    if (!had || f.price * f.rate < had.price * had.rate) best.set(key, f);
+  }
+  return [...best.values()];
 }
 
 /** Cuánto se está dispuesto a pagar de más, en proporción al más barato, por llegar antes y a buenas horas. */
@@ -228,17 +302,41 @@ export function readStays(r: ToolResult, q: Pick<StayQuery, 'lat' | 'lon' | 'fro
 }
 
 /** Ordenados del más al menos recomendable. `over`: no había nada por debajo del tope. */
-export async function findStays(q: StayQuery): Promise<{ list: Stay[]; over: boolean }> {
+/** Lo ya preguntado a trivago en esta misma búsqueda, para no repetirlo. Es quien más tarda, así que se empieza antes de saber cómo se llega. */
+export type StayMemo = Map<string, { max?: number; list: Promise<Stay[]> }[]>;
+
+export async function findStays(q: StayQuery, memo: StayMemo = new Map()): Promise<{ list: Stay[]; over: boolean }> {
   const currency = TRIVAGO_CURRENCIES.includes(q.currency) ? q.currency : 'EUR';
   const fx = await rate(currency, q.currency);
   const usual = Math.min(6, Math.ceil(q.adults / 2));
-  const search = async (cap?: number, stars?: object, rooms = usual) =>
+  const search = async (cap?: number, stars?: object, rooms = usual): Promise<Stay[]> => {
+    const key = JSON.stringify([q.lat, q.lon, q.from, q.to, q.adults, rooms, currency, stars]);
+    const max = cap && Math.max(1, Math.round(cap / fx));
+    const asked = memo.get(key) ?? [];
+    memo.set(key, asked);
+    const same = asked.find((a) => a.max === max);
+    if (same) return same.list;
+    // De una lista con un tope mayor se saca la de uno menor, si quedan donde elegir. Para lo más barato no vale: puede haber más por debajo.
+    if (max && q.level !== 'barato')
+      for (const a of asked)
+        if (a.max && a.max > max) {
+          const all = await a.list.catch(() => undefined);
+          const fit = all?.filter((s) => s.price / q.nights <= max);
+          if (fit && (fit.length > 5 || !all!.length)) return fit;
+        }
+    const one = { max, list: ask(max, stars, rooms) };
+    asked.push(one);
+    // Un fallo no se guarda: la próxima vez se vuelve a preguntar.
+    one.list.catch(() => asked.splice(asked.indexOf(one), 1));
+    return one.list;
+  };
+  const ask = async (max: number | undefined, stars: object | undefined, rooms: number) =>
     readStays(
       await callTool(TRIVAGO, 'trivago', 'trivago-accommodation-radius-search', {
         latitude: q.lat, longitude: q.lon, arrival: q.from, departure: q.to, adults: q.adults, rooms,
         country: 'ES', currency, language: 'ES_ES',
         ...(stars ? { hotel_rating: stars } : {}),
-        ...(cap ? { price_range: { budgetType: 'PRICE_PER_NIGHT', maxPrice: Math.max(1, Math.round(cap / fx)) } } : {}),
+        ...(max ? { price_range: { budgetType: 'PRICE_PER_NIGHT', maxPrice: max } } : {}),
       }),
       q,
       fx,

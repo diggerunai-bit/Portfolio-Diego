@@ -91,6 +91,8 @@ interface Offer {
 export interface Flight extends Offer {
   out: Leg;
   back?: Leg;
+  /** Quién lo vende. En búsquedas antiguas falta: era Kiwi.com. */
+  seller?: string;
   bags: { small: number; cabin: number; hold: number };
 }
 export type Way = 'avion' | 'tren' | 'bus' | 'coche';
@@ -185,6 +187,14 @@ export interface Tour {
   /** Todavía no se han abierto las fechas del viaje. */
   open?: boolean;
 }
+export interface Video {
+  id: string;
+  title: string;
+  channel: string;
+  year: number;
+  views: number;
+  thumb?: string;
+}
 export type StepId = 'vuelo' | 'alojamiento' | 'sitios' | 'maleta';
 export interface Step {
   state: 'busca' | 'hecho' | 'falta' | 'fallo';
@@ -211,6 +221,10 @@ export interface Search {
   hikes?: Hike[];
   /** Actividades que se pueden reservar. Se buscan cuando se quiere lo más barato posible. */
   tours?: Tour[];
+  /** Los más vistos de YouTube sobre el destino, si hay clave. Se guardan 30 días como mucho. */
+  videos?: Video[];
+  videosAt?: number;
+  videoError?: string;
   /** Las rutas no llegaron porque el servidor estaba lleno: se siguen buscando. */
   dry?: boolean;
 }
@@ -292,6 +306,8 @@ export interface Settings {
   currency: string;
   origin?: string;
   apiKey?: string;
+  /** Clave gratuita de YouTube para ver aquí los vídeos con más visitas. */
+  youtubeKey?: string;
   /** `auto` elige modelo y esfuerzo en cada pregunta; si no, el modelo fijo. */
   engine: string;
   /** Ciudad de la que se sale en tren, autobús o coche, si no es la del aeropuerto. */

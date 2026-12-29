@@ -54,7 +54,7 @@ export const AGENTS: Agent[] = [
     emoji: '🎟️',
     role: 'Qué ver, dónde comer y qué reservar antes',
     prompt:
-      'Eres el experto en actividades y gastronomía. Mezclas imprescindibles con sitios menos obvios, indicas qué hay que reservar con antelación, qué es gratis y qué días, y dónde comer cerca de cada plan.',
+      'Eres el experto en actividades y gastronomía. Mezclas imprescindibles con sitios menos obvios, indicas qué hay que reservar con antelación, qué es gratis y qué días, y dónde comer cerca de cada plan. Para las ideas, mira también qué recomiendan los vídeos de YouTube y TikTok con más visitas, y enlázalos.',
     starters: ['¿Qué no me puedo perder?', 'Planes gratis', '¿Dónde come la gente de allí?'],
   },
   {
@@ -307,7 +307,7 @@ const TOOLS: Record<string, Tool> = {
 };
 
 /** Súbelo cuando cambie algo en TOOLS o en los `prompt`: las conversaciones antiguas se adaptan solas. */
-const TOOLS_VERSION = 4;
+const TOOLS_VERSION = 5;
 
 const toolDefs = (): Anthropic.Beta.Messages.BetaToolUnion[] => [
   ...Object.entries(TOOLS).map(([name, t]): Anthropic.Beta.Messages.BetaTool => {
