@@ -1,8 +1,9 @@
 import { airport, distanceKm } from './airports';
 import { NetError, rate } from './api';
-import { priceKey, stayQuery } from './autoplan';
+import { priceKey, startPoint, stayQuery } from './autoplan';
 import { addDays, daysBetween, eachDay, today } from './dates';
 import { airportsFor, callTool, dmy, findStays, KIWI, type StayMemo } from './prices';
+import { hopCost, sides } from './reach';
 import type { Trip } from './types';
 
 /*
@@ -73,22 +74,33 @@ export const cheapestDay = (p: MonthPrices, month: string) =>
   Object.keys(p.price).filter((d) => d.startsWith(month)).sort((a, b) => p.price[a]! - p.price[b]! || a.localeCompare(b))[0];
 
 const FULL = 15;
-/** Lo que cuesta volar saliendo cada día y volviendo justo las noches pedidas después. */
+interface Fare {
+  price: number;
+  outbound: { from: string; to: string; departureTime: string };
+  inbound?: { from: string; to: string; departureTime: string };
+}
+/** Lo que cuesta volar saliendo cada día y volviendo justo las noches pedidas después. Con lo más barato posible incluye los traslados a otros aeropuertos. */
 async function flightDays({ trip: t, nights }: DateQuery, from: string, to: string, onSome: (price: Record<string, number>) => void): Promise<Record<string, number>> {
-  const fly = (await airportsFor(t.airport!, t.lat!, t.lon!)).filter((c) => c !== t.origin).join();
   const fx = await rate('EUR', t.currency);
+  // Con lo más barato posible, todos los aeropuertos a mano: desde el de siempre y desde los demás, que tapan a los de casa.
+  const both = t.level === 'barato' ? await sides((await startPoint(t))!, { lat: t.lat!, lon: t.lon! }, t.origin!, t.airport!) : undefined;
+  const fly = both ? [...both.there.keys()].join() : (await airportsFor(t.airport!, t.lat!, t.lon!)).filter((c) => c !== t.origin).join();
+  const wide = both && both.home.size > 1 ? [...both.home.keys()].join() : undefined;
+  /** Lo que cuesta ir por carretera a esos aeropuertos. */
+  const roads = (i: Fare) =>
+    both ? [both.home.get(i.outbound.from), both.there.get(i.outbound.to), both.there.get(i.inbound!.from), both.home.get(i.inbound!.to)].reduce<number>((n, km) => n + hopCost(km ?? 0, t.travellers), 0) : 0;
   const price: Record<string, number> = {};
-  const ask = async (a: string, b: string, weekday: number) => {
+  const ask = async (a: string, b: string, weekday: number, from = t.origin) => {
     const s = (await callTool(KIWI, 'Kiwi.com', 'search-flight', {
-      flyFrom: t.origin, flyTo: fly, departureDate: dmy(a), departureDateTo: dmy(b), adults: t.travellers, cabinClass: t.level === 'lujo' && !t.budget ? 'C' : 'M', currency: 'EUR', locale: 'es', sort: 'price',
+      flyFrom: from, flyTo: fly, departureDate: dmy(a), departureDateTo: dmy(b), adults: t.travellers, cabinClass: t.level === 'lujo' && !t.budget ? 'C' : 'M', currency: 'EUR', locale: 'es', sort: 'price',
       // Kiwi.com cuenta las noches desde que se aterriza, que puede ser al día siguiente: el día de vuelta se fija con el de la semana.
       fly_days: String(weekday), ret_fly_days: String((weekday + nights) % 7), nights_in_dst_from: Math.max(0, nights - 2), nights_in_dst_to: nights,
-    }, 20000)).structuredContent as { itineraries?: { price: number; outbound: { departureTime: string }; inbound?: { departureTime: string } }[] } | undefined;
+    }, 20000)).structuredContent as { itineraries?: Fare[] } | undefined;
     const list = s?.itineraries ?? [];
     for (const i of list) {
       const day = i.outbound.departureTime.slice(0, 10);
       if (!i.inbound || !(i.price > 0) || daysBetween(day, i.inbound.departureTime.slice(0, 10)) !== nights) continue;
-      price[day] = Math.min(price[day] ?? Infinity, i.price * fx);
+      price[day] = Math.min(price[day] ?? Infinity, (i.price + roads(i)) * fx);
     }
     return list.length;
   };
@@ -98,7 +110,8 @@ async function flightDays({ trip: t, nights }: DateQuery, from: string, to: stri
   const rest = await Promise.all(
     [0, 1, 2, 3, 4, 5, 6].map(async (weekday) => {
       const mine = days.filter((d) => new Date(`${d}T00:00:00Z`).getUTCDay() === weekday);
-      const n = mine.length ? await ask(mine[0]!, mine[mine.length - 1]!, weekday).catch(quiet) : 0;
+      const [a, b] = [mine[0]!, mine[mine.length - 1]!];
+      const n = mine.length ? Math.max(...(await Promise.all([ask(a, b, weekday).catch(quiet), wide ? ask(a, b, weekday, wide).catch(quiet) : 0]))) : 0;
       // Manda los quince más baratos: si vienen llenos, los días que falten son más caros y se preguntan aparte.
       return n >= FULL ? mine.filter((d) => !price[d]).map((d) => [d, weekday] as const) : [];
     }),
@@ -106,7 +119,7 @@ async function flightDays({ trip: t, nights }: DateQuery, from: string, to: stri
   const left = rest.flat();
   if (left.length) {
     if (Object.keys(price).length) onSome({ ...price });
-    await Promise.all(left.map(([d, weekday]) => ask(d, d, weekday).catch(quiet)));
+    await Promise.all(left.map(([d, weekday]) => ask(d, d, weekday, wide).catch(quiet)));
   }
   if (failure && !Object.keys(price).length) throw failure;
   return price;

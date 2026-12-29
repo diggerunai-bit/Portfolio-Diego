@@ -62,6 +62,8 @@ export interface Item {
   auto?: boolean;
   /** Trayecto de ida o de vuelta en tren, autobús o coche. */
   leg?: 'ida' | 'vuelta';
+  /** Traslado que hace falta para coger el vuelo barato («llegar») o por dormir lejos («dormir»). */
+  hop?: 'llegar' | 'dormir';
   createdAt: number;
 }
 
@@ -80,6 +82,16 @@ export interface Leg {
   /** Kilómetros que quedan desde donde se llega hasta el destino. */
   left?: number;
 }
+/** Traslado largo por carretera, porque el vuelo o el trayecto barato no sale de casa o no llega al destino. */
+export interface Hop {
+  /** A coger el vuelo, del aeropuerto al destino, del destino al de vuelta y del último a casa. */
+  part: 'sale' | 'llega' | 'va' | 'vuelve';
+  from: string;
+  to: string;
+  km: number;
+  /** Estimado para todos, en la moneda del viaje. */
+  price: number;
+}
 interface Offer {
   id: string;
   /** Precio total para todos los viajeros, en `currency`. */
@@ -94,6 +106,8 @@ export interface Flight extends Offer {
   /** Quién lo vende. En búsquedas antiguas falta: era Kiwi.com. */
   seller?: string;
   bags: { small: number; cabin: number; hold: number };
+  /** Solo buscando lo más barato. */
+  hops?: Hop[];
 }
 export type Way = 'avion' | 'tren' | 'bus' | 'coche';
 /** Ida y vuelta sin avión. */
@@ -107,6 +121,7 @@ export interface Ride {
   price: number;
   low: number;
   high: number;
+  hops?: Hop[];
   /** Web de la compañía. */
   site?: string;
   /** El horario es el de otra semana: el de la fecha del viaje aún no se ha publicado. */
@@ -143,6 +158,10 @@ export interface Stay extends Offer {
   thumb?: string;
   /** Habitaciones, si no son las de siempre (una para cada dos). */
   rooms?: number;
+  /** Aeropuerto junto al que está, si no es en el destino. */
+  near?: string;
+  /** Lo que costaría, más o menos, ir y venir al destino por dormir lejos. En la moneda del viaje. */
+  extra?: number;
 }
 export interface Sight {
   title: string;

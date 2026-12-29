@@ -2,6 +2,7 @@ import { airlineName } from './airlines';
 import { airports, distanceKm } from './airports';
 import { NetError, rate } from './api';
 import { parseNumber } from './budget';
+import { cityCodes, hopCost, roadKm, type Reach, type Sides } from './reach';
 import type { Flight, Leg, Level, Stay } from './types';
 
 /*
@@ -59,6 +60,7 @@ const safe = (url: unknown) => (typeof url === 'string' && url.startsWith('https
 /* ---------- Vuelos ---------- */
 
 export interface FlightQuery {
+  /** Uno o, separados por comas, varios. */
   from: string;
   /** Uno o varios códigos: en muchas ciudades el aeropuerto barato no es el más cercano. */
   to: string[];
@@ -104,7 +106,7 @@ export const dmy = (iso: string) => iso.split('-').reverse().join('/');
 async function kiwi(q: FlightQuery, cabin: 'M' | 'C', direct = false, currency = q.currency): Promise<Flight[]> {
   const r = await callTool(KIWI, 'Kiwi.com', 'search-flight', {
     flyFrom: q.from, flyTo: q.to.join(','), departureDate: dmy(q.start), ...(q.end ? { returnDate: dmy(q.end) } : {}),
-    adults: q.adults, cabinClass: cabin, currency, locale: 'es', ...(direct ? { max_sector_stopovers: 0 } : {}),
+    adults: q.adults, cabinClass: cabin, currency, locale: 'es', ...(direct ? { max_sector_stopovers: 0 } : {}), ...(q.level === 'barato' ? { sort: 'price' } : {}),
   });
   const s = r.structuredContent as { currency?: string; itineraries?: KiwiTrip[] } | undefined;
   const list = (s?.itineraries ?? []).filter((i) => i.price > 0 && safe(i.bookingUrl) && (!q.end || i.inbound));
@@ -136,6 +138,35 @@ export async function findFlights(q: FlightQuery): Promise<Flight[]> {
   const list = cheapest([...any, ...direct, ...more.flat()]);
   if (!list.length && failure) throw failure;
   return rankFlights(list, q.level, q.cap);
+}
+
+/** Aeropuertos a los que se llega sin mucho rodeo: el del viaje y los de alrededor. */
+const close = (r: Reach) => [...r].filter(([, km], i) => !i || km <= 100).map(([c]) => c);
+/**
+ * Buscando lo más barato: todas las aerolíneas de los dos buscadores y todos los aeropuertos a los que se puede ir por
+ * carretera, de los dos lados. Devuelve lo encontrado sin elegir: falta sumar lo que cuesta ir a cada aeropuerto.
+ */
+export async function findCheapest(q: Omit<FlightQuery, 'from' | 'to' | 'level' | 'cap'>, { home, there }: Sides): Promise<Flight[]> {
+  if (q.adults > 9) throw new NetError('Los buscadores de vuelos llegan a 9 personas como máximo');
+  const [from, to] = [[...home.keys()], [...there.keys()]];
+  // Kiwi.com manda los quince más baratos. Se pregunta por capas para que los de lejos no tapen a los de casa, que ahorran el traslado.
+  const layers = [[from.slice(0, 1), close(there)], [close(home), close(there)], [from, to]].map(([a, b]) => [a!.join(), b!.join()] as const);
+  const kiwis = layers.filter(([a, b], i) => !layers.slice(0, i).some(([x, y]) => x === a && y === b));
+  // lastminute.com va de uno en uno: a fondo desde el de siempre y, desde los demás, antes los grandes y más cercanos.
+  const all = await airports().catch(() => []);
+  const cities = cityCodes(to).slice(0, 5);
+  const big = (c: string) => +!!all.find((x) => x.code === c)?.large;
+  const others = from.slice(1).sort((a, b) => big(b) - big(a)).slice(0, 3);
+  const pairs = [...cities.map((b) => [from[0]!, b]), ...others.flatMap((a) => cities.slice(0, 2).map((b) => [a, b]))] as [string, string][];
+  let failure: unknown;
+  const query = (a: string): FlightQuery => ({ ...q, from: a, to: [], level: 'barato' });
+  const lists = await Promise.all([
+    ...kiwis.map(([a, b]) => kiwi({ ...query(a), to: b.split(',') }, 'M').catch((e: unknown): Flight[] => ((failure = e), []))),
+    ...pairs.map(([a, b]) => lastminute(query(a), b).catch((): Flight[] => [])),
+  ]);
+  const list = cheapest(lists.flat());
+  if (!list.length && failure) throw failure;
+  return list;
 }
 
 interface LastminuteFlight {
@@ -243,6 +274,10 @@ export interface StayQuery {
   currency: string;
   /** Precio máximo por noche, en `currency`. */
   cap?: number;
+  /** Buscando lo más barato se pregunta también por el nombre del destino: salen hoteles que alrededor de un punto no. */
+  name?: string;
+  /** Aeropuerto en el que se aterriza, si queda lejos del destino: se mira también alrededor. */
+  gate?: { code: string; name: string; lat: number; lon: number };
 }
 interface TrivagoDeal {
   advertiser: string;
@@ -315,13 +350,32 @@ export async function settled<T>(once: () => Promise<T>, cold = 4000): Promise<T
 /** Lo ya preguntado a trivago en esta misma búsqueda, para no repetirlo. Es quien más tarda, así que se empieza antes de saber cómo se llega. */
 export type StayMemo = Map<string, { max?: number; list: Promise<Stay[]> }[]>;
 
+/** Lo que cuesta de más dormir lejos del destino: ir y venir cada día, menos el traslado que ya no hace falta. */
+export function commute(bed: Point, q: Pick<StayQuery, 'lat' | 'lon' | 'nights' | 'adults' | 'gate'>): number {
+  const daily = hopCost(roadKm(bed, q), q.adults);
+  if (!daily) return 0;
+  const gate = q.gate ?? q;
+  const days = Math.max(1, q.nights - 1);
+  return Math.max(0, 2 * (hopCost(roadKm(gate, bed), q.adults) + days * daily - hopCost(roadKm(gate, q), q.adults)));
+}
+type Point = { lat: number; lon: number };
+/** Dónde se pregunta a trivago: alrededor de un punto o por un nombre. */
+interface Zone {
+  at: { latitude: number; longitude: number } | { query: string };
+  /** Centro y kilómetros: trivago puede entender otra ciudad del mismo nombre. */
+  of: Point;
+  max: number;
+  near?: string;
+}
+const around = (p: Point) => ({ latitude: p.lat, longitude: p.lon });
+
 /** Ordenados del más al menos recomendable. `over`: no había nada por debajo del tope. */
 export async function findStays(q: StayQuery, memo: StayMemo = new Map()): Promise<{ list: Stay[]; over: boolean }> {
   const currency = TRIVAGO_CURRENCIES.includes(q.currency) ? q.currency : 'EUR';
   const fx = await rate(currency, q.currency);
   const usual = Math.min(6, Math.ceil(q.adults / 2));
-  const search = async (cap?: number, stars?: object, rooms = usual): Promise<Stay[]> => {
-    const key = JSON.stringify([q.lat, q.lon, q.from, q.to, q.adults, rooms, currency, stars]);
+  const search = async (cap?: number, stars?: object, rooms = usual, at: Zone['at'] = around(q)): Promise<Stay[]> => {
+    const key = JSON.stringify([at, q.from, q.to, q.adults, rooms, currency, stars]);
     const max = cap && Math.max(1, Math.round(cap / fx));
     const asked = memo.get(key) ?? [];
     memo.set(key, asked);
@@ -335,16 +389,16 @@ export async function findStays(q: StayQuery, memo: StayMemo = new Map()): Promi
           const fit = all?.filter((s) => s.price / q.nights <= max);
           if (fit && (fit.length > 5 || !all!.length)) return fit;
         }
-    const one = { max, list: ask(max, stars, rooms) };
+    const one = { max, list: ask(max, stars, rooms, at) };
     asked.push(one);
     // Un fallo no se guarda: la próxima vez se vuelve a preguntar.
     one.list.catch(() => asked.splice(asked.indexOf(one), 1));
     return one.list;
   };
-  const ask = async (max: number | undefined, stars: object | undefined, rooms: number) => {
+  const ask = async (max: number | undefined, stars: object | undefined, rooms: number, at: Zone['at']) => {
     const once = () =>
-      callTool(TRIVAGO, 'trivago', 'trivago-accommodation-radius-search', {
-        latitude: q.lat, longitude: q.lon, arrival: q.from, departure: q.to, adults: q.adults, rooms,
+      callTool(TRIVAGO, 'trivago', 'query' in at ? 'trivago-accommodation-search' : 'trivago-accommodation-radius-search', {
+        ...at, arrival: q.from, departure: q.to, adults: q.adults, rooms,
         country: 'ES', currency, language: 'ES_ES',
         ...(stars ? { hotel_rating: stars } : {}),
         ...(max ? { price_range: { budgetType: 'PRICE_PER_NIGHT', maxPrice: max } } : {}),
@@ -352,29 +406,42 @@ export async function findStays(q: StayQuery, memo: StayMemo = new Map()): Promi
     return readStays(await settled(once), q, fx);
   };
   if (q.level === 'barato') {
+    const { gate } = q;
+    const zones: Zone[] = [
+      { at: around(q), of: q, max: 40 },
+      ...(q.name ? [{ at: { query: q.name }, of: q, max: 40 }] : []),
+      // Cerca de un aeropuerto cada forma de preguntar encuentra unos hoteles distintos.
+      ...(gate ? [around(gate), { query: `${gate.name} airport` }, { query: gate.code }].map((at): Zone => ({ at, of: gate, max: 25, near: gate.name })) : []),
+    ];
     // trivago no ordena por precio, pero sí pone tope: se baja al precio más bajo visto hasta que no sale nada menor.
-    const lowest = async (rooms: number) => {
+    const lowest = async ({ at, of, max, near }: Zone, rooms: number) => {
       const seen = new Map<string, Stay>();
       for (let low = Infinity, n = 0; n < 6; n++) {
-        const list = await search(n ? Math.ceil(low / q.nights) * fx : undefined, undefined, rooms).catch((e: unknown) => {
+        const found = await search(n ? Math.ceil(low / q.nights) * fx : undefined, undefined, rooms, at).catch((e: unknown) => {
           if (!n) throw e;
           return [];
         });
-        for (const s of list) seen.set(s.id, rooms === usual ? s : { ...s, rooms });
+        const list = found.filter((s) => distanceKm(of.lat, of.lon, s.lat, s.lon) <= max);
+        for (const s of list) {
+          const extra = commute(s, q) * (await euros);
+          seen.set(s.id, { ...s, ...(rooms === usual ? {} : { rooms }), ...(near ? { near } : {}), ...(extra ? { extra } : {}) });
+        }
         const least = Math.min(...list.map((s) => s.price));
         if (!(least < low)) break;
         low = least;
       }
       return [...seen.values()];
     };
+    const euros = rate('EUR', q.currency).catch(() => 1);
     // Varios en la misma habitación suele salir mejor que repartirse de dos en dos, pero no siempre.
-    const tries = await Promise.allSettled([...new Set([usual, Math.min(6, Math.ceil(q.adults / 4))])].map(lowest));
+    const rooms = [...new Set([usual, Math.min(6, Math.ceil(q.adults / 4))])];
+    const tries = await Promise.allSettled(zones.flatMap((z) => rooms.map((n) => lowest(z, n))));
     const ok = tries.flatMap((t) => (t.status === 'fulfilled' ? [t.value] : []));
     if (!ok.length) throw (tries[0] as PromiseRejectedResult).reason;
     const best = new Map<string, Stay>();
     for (const s of ok.flat()) if (!(best.get(s.id)?.price! <= s.price)) best.set(s.id, s);
-    const list = [...best.values()].sort((a, b) => a.price - b.price || b.score - a.score);
-    return { list, over: !!q.cap && !!list[0] && (list[0].price * fx) / q.nights > q.cap * 1.02 };
+    const real = (s: Stay) => s.price * s.rate + (s.extra ?? 0);
+    return { list: [...best.values()].sort((a, b) => real(a) - real(b) || b.score - a.score), over: false };
   }
   const stars = STARS[q.level];
   let list = await search(q.cap, stars);

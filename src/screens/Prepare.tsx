@@ -1,13 +1,13 @@
 import { ArrowUpRight, Bus, CalendarDays, Car, Check, ChevronRight, CircleAlert, FileCheck, Luggage, Mountain, Plane, Play, Plus, RefreshCw, Sparkles, Ticket, TrainFront, UtensilsCrossed } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { addHike, addTour, addWild, arrivals, chooseFlight, chooseRide, chooseStay, goCap, isSeeking, leftText, markBooked, missingData, planTrip, progressOf, searchKey, seekHikes, startPoint, stayNote, type Arrival } from '../lib/autoplan';
+import { addHike, addTour, addWild, arrivals, bedCost, chooseFlight, chooseRide, chooseStay, goCap, hopsCost, hopText, isSeeking, leftText, markBooked, missingData, planTrip, progressOf, roomFor, searchKey, seekHikes, startPoint, stayNote, within, type Arrival } from '../lib/autoplan';
 import { money, summarize } from '../lib/budget';
 import { dayShort, daysBetween, eachDay, localISO, today } from '../lib/dates';
 import { get, ofTrip, put, useLive, useSettings } from '../lib/db';
 import { cityOf, drivingRoute, rome2rio, sharedRide, tiktokQuery, tiktokUrl, youtubeQuery, youtubeUrl } from '../lib/links';
 import { hikeText, hikeTitle } from '../lib/outdoors';
-import { TIP } from '../lib/tours';
-import type { Flight, Hike, Item, Kind, Leg, Ride, Search, Sight, Stay, Step, StepId, Tour, Trip, Way } from '../lib/types';
+import { TIP, tourCost } from '../lib/tours';
+import type { Flight, Hike, Hop, Item, Kind, Leg, Ride, Search, Sight, Stay, Step, StepId, Tour, Trip, Way } from '../lib/types';
 import { reloadVideos } from '../lib/videos';
 import { go, KindIcon, Seg, toast } from '../ui/base';
 import { draft } from './Agents';
@@ -78,6 +78,7 @@ export function PrepareTab({ trip, onEditTrip }: { trip: Trip; onEditTrip: () =>
   const start = () => void save().then(() => planTrip(trip.id));
   const stale = !!s && !run && s.key !== searchKey({ ...trip, wishes: text });
   const steps = run ?? s?.steps;
+  const beds = roomFor(trip, items, expenses, 'dormir');
 
   return (
     <>
@@ -129,18 +130,18 @@ export function PrepareTab({ trip, onEditTrip }: { trip: Trip; onEditTrip: () =>
       {s && !run && (
         <>
           <Totals trip={trip} items={items} expenses={expenses} />
-          <Part trip={trip} kind="vuelo" match={(i) => i.kind === 'vuelo' || !!i.leg || (i.kind === 'transporte' && i.date === trip.start)} title="Cómo llegar" step={s.steps.vuelo} items={items} view="vuelos">
-            <Going trip={trip} s={s} />
+          <Part trip={trip} kind="vuelo" match={(i) => i.kind === 'vuelo' || !!i.leg || (i.kind === 'transporte' && !i.hop && i.date === trip.start)} title="Cómo llegar" step={s.steps.vuelo} items={items} view="vuelos" dear={s.way || !s.flights.length && !s.rides?.length ? undefined : onEditTrip}>
+            <Going trip={trip} s={s} room={roomFor(trip, items, expenses, 'llegar')} />
           </Part>
-          <Part trip={trip} kind="alojamiento" match={(i) => i.kind === 'alojamiento'} title="Alojamiento" step={s.steps.alojamiento} items={items} view="alojamiento">
+          <Part trip={trip} kind="alojamiento" match={(i) => i.kind === 'alojamiento'} title="Alojamiento" step={s.steps.alojamiento} items={items} view="alojamiento" dear={s.stay || !s.stays.length ? undefined : onEditTrip}>
             <Options
               list={s.stays}
               chosen={s.stay}
-              row={(h, on) => <StayRow key={h.id} h={h} trip={trip} main={on} onPick={on ? undefined : () => pick(chooseStay(trip.id, h.id))} />}
+              row={(h, on) => <StayRow key={h.id} h={h} trip={trip} main={on} over={overBy(bedCost(h), beds)} onPick={on ? undefined : () => pick(chooseStay(trip.id, h.id))} />}
               book={(h) => <Book link={h.link} where={`${h.seller} en trivago`} onBooked={() => void markBooked(trip.id, 'alojamiento')} />}
             />
           </Part>
-          {trip.level === 'barato' && trip.start && <Doing trip={trip} tours={s.tours} items={items} onSearch={start} />}
+          {trip.level === 'barato' && trip.start && <Doing trip={trip} tours={s.tours} items={items} room={roomFor(trip, items, expenses, 'hacer')} onSearch={start} />}
           <Videos trip={trip} s={s} connected={!!settings?.youtubeKey} />
           {trip.outdoors && s.wild && <Outdoors trip={trip} hikes={s.hikes ?? []} wild={s.wild.slice(0, 8)} items={items} wait={s.dry ? (seeking ? 'busca' : 'falta') : undefined} onSeek={seek} />}
           <section className="section">
@@ -163,6 +164,8 @@ export function PrepareTab({ trip, onEditTrip }: { trip: Trip; onEditTrip: () =>
     </>
   );
 }
+/** Lo que se pasa del tope, cuando el tope no se puede pasar. */
+const overBy = (price: number, room: number | undefined) => (within(price, room) ? undefined : price - Math.max(0, room!));
 const pick = (p: Promise<void>) => void p.then(() => toast('Cambiado en tu plan'), () => toast('No se pudo cambiar'));
 
 function StepRow({ kind, label, step }: { kind: Kind | null; label: string; step: Step }) {
@@ -193,7 +196,7 @@ function Go({ href, icon, title, text, bad }: { href: string; icon: ReactNode; t
 function Totals({ trip, items, expenses }: { trip: Trip; items: Item[]; expenses: Parameters<typeof summarize>[2] }) {
   const sum = summarize(trip, items, expenses);
   const of = (k: Kind) => sum.lines.filter((l) => l.kind === k).reduce((n, l) => n + l.spent + l.ideas, 0);
-  const rides = items.filter((i) => i.leg).reduce((n, i) => n + (i.price ?? 0) * (i.rate ?? 1), 0);
+  const rides = items.filter((i) => i.leg || i.hop).reduce((n, i) => n + (i.price ?? 0) * (i.rate ?? 1), 0);
   // Lo de las actividades solo se suma si llevan precio.
   const doing = of('actividad');
   const fixed = of('vuelo') + of('alojamiento') + rides + doing;
@@ -224,7 +227,7 @@ function Totals({ trip, items, expenses }: { trip: Trip; items: Item[]; expenses
 }
 
 /** Un apartado del resultado. Si lo del plan ya se reservó o se cambió a mano, deja de ofrecer opciones. */
-function Part({ trip, kind, match, title, step, items, view, children }: { trip: Trip; kind: Kind; match: (i: Item) => boolean; title: string; step: Step; items: Item[]; view: string; children: ReactNode }) {
+function Part({ trip, kind, match, title, step, items, view, dear, children }: { trip: Trip; kind: Kind; match: (i: Item) => boolean; title: string; step: Step; items: Item[]; view: string; /** Hay opciones, pero ninguna cabe en el tope: se enseñan para poder decidir. */ dear?: () => void; children: ReactNode }) {
   const here = items.filter(match);
   const own = here.find((i) => !i.auto);
   const offers = here.some((i) => i.auto);
@@ -236,7 +239,7 @@ function Part({ trip, kind, match, title, step, items, view, children }: { trip:
       </div>
       {offers && (step.state === 'fallo' ? <p className="muted small" style={{ marginBottom: 10 }}>{step.text}. Esto es de la búsqueda anterior.</p> : step.state === 'falta' && (
         <p className="warned small" style={{ marginBottom: 10 }}>
-          {kind === 'alojamiento' ? 'Es de lo más barato que hay, pero cuesta más de lo previsto para dormir.' : `${step.text}.`}
+          {kind === 'alojamiento' && trip.level !== 'barato' ? 'Es de lo más barato que hay, pero cuesta más de lo previsto para dormir.' : `${step.text}.`}
         </p>
       ))}
       {offers ? children : own ? (
@@ -245,6 +248,16 @@ function Part({ trip, kind, match, title, step, items, view, children }: { trip:
           <span>{own.title}</span>
           <ChevronRight size={18} />
         </a>
+      ) : dear ? (
+        <>
+          <p className="warned" style={{ marginBottom: 10 }}>{step.text}.</p>
+          <div className="row-btns" style={{ marginBottom: 10 }}>
+            <button type="button" className="btn sm" onClick={dear}>
+              Cambiar el tope o las fechas
+            </button>
+          </div>
+          {children}
+        </>
       ) : (
         <>
           <p className="muted" style={{ marginBottom: 10 }}>{step.text}.</p>
@@ -263,21 +276,24 @@ const WAYS: Record<Way, { label: string; Icon: typeof Plane }> = {
 const changes = (n: number, one: string, many: string) => (n ? `${n} ${n === 1 ? one : many}` : 'directo');
 
 /** Compara las formas de llegar y enseña el detalle de la elegida. */
-function Going({ trip, s }: { trip: Trip; s: Search }) {
+function Going({ trip, s, room }: { trip: Trip; s: Search; /** Lo que queda del tope para llegar. */ room?: number }) {
   const from = useLive(() => startPoint(trip), ['settings', 'trips'], [trip.id]);
   const rides = s.rides ?? [];
-  const way = s.way ?? 'avion';
+  // Las búsquedas antiguas no guardaban la forma. Sin ninguna, es que nada cabe en el tope: se enseña lo que hay.
+  const picked = s.way ?? (s.flight ? 'avion' : undefined);
+  const way = picked ?? (s.flights.length ? 'avion' : rides[0]?.mode ?? 'avion');
   const flight = s.flights.find((f) => f.id === s.flight);
   const ride = rides.find((r) => r.id === s.ride);
   // Cada fila enseña la opción elegida de esa forma o, si no se ha elegido, la mejor.
   const ways = arrivals(flight ? [flight] : s.flights, ride ? [ride, ...rides] : rides);
   const same = rides.filter((r) => r.mode === way);
-  const cap = goCap(trip);
+  const cheap = trip.level === 'barato';
+  const cap = cheap ? undefined : goCap(trip);
   const over = ways.filter((a) => cap && a.cost > cap * 1.02).length;
   const people = trip.travellers > 1 ? `para ${trip.travellers}` : 'ida y vuelta';
   // Buscando lo más barato, se explica por qué lo elegido no es lo de precio más bajo.
   const chosen = ways.find((a) => a.way === way);
-  const less = trip.level === 'barato' && chosen
+  const less = cheap && picked && chosen
     ? ways.filter((a) => a.cost < chosen.cost && (a.way === 'coche' || ((a.flight ?? a.ride)!.out.left ?? 0) > 15)).sort((a, b) => a.cost - b.cost)[0]
     : undefined;
   return (
@@ -290,7 +306,7 @@ function Going({ trip, s }: { trip: Trip; s: Search }) {
       {ways.length > 1 && (
         <div className="ways" role="radiogroup" aria-label="Formas de llegar">
           {ways.map((a) => (
-            <WayRow key={a.way} a={a} on={a.way === way} trip={trip} cap={cap} onPick={() => pick(a.flight ? chooseFlight(trip.id, a.flight.id) : chooseRide(trip.id, a.ride!.id))} />
+            <WayRow key={a.way} a={a} on={a.way === picked} trip={trip} cap={cap} over={overBy(a.cost, room)} onPick={() => pick(a.flight ? chooseFlight(trip.id, a.flight.id) : chooseRide(trip.id, a.ride!.id))} />
           ))}
         </div>
       )}
@@ -305,14 +321,14 @@ function Going({ trip, s }: { trip: Trip; s: Search }) {
         <Options
           list={s.flights}
           chosen={s.flight}
-          row={(f, on) => <FlightRow key={f.id} f={f} trip={trip} main={on} onPick={on ? undefined : () => pick(chooseFlight(trip.id, f.id))} />}
+          row={(f, on) => <FlightRow key={f.id} f={f} trip={trip} main={on} over={overBy(cost(f) + hopsCost(f), room)} onPick={on ? undefined : () => pick(chooseFlight(trip.id, f.id))} />}
           book={(f) => <Book link={f.link} where={f.seller ?? 'Kiwi.com'} onBooked={() => void markBooked(trip.id, 'llegar')} />}
         />
       ) : (
         <Options
           list={same}
           chosen={s.ride}
-          row={(r, on) => <RideRow key={r.id} r={r} trip={trip} people={people} main={on} onPick={on ? undefined : () => pick(chooseRide(trip.id, r.id))} />}
+          row={(r, on) => <RideRow key={r.id} r={r} trip={trip} people={people} main={on} over={overBy(r.price + hopsCost(r), room)} onPick={on ? undefined : () => pick(chooseRide(trip.id, r.id))} />}
           book={(r) => {
             const car = r.mode === 'coche';
             const where = r.site ? new URL(r.site).hostname.replace(/^www\./, '') : 'Rome2Rio';
@@ -358,13 +374,13 @@ function Going({ trip, s }: { trip: Trip; s: Search }) {
     </>
   );
 }
-function WayRow({ a, on, trip, cap, onPick }: { a: Arrival; on: boolean; trip: Trip; cap?: number; onPick: () => void }) {
-  const extra = cap && a.cost > cap * 1.02 ? a.cost - cap : 0;
+function WayRow({ a, on, trip, cap, over, onPick }: { a: Arrival; on: boolean; trip: Trip; cap?: number; over?: number; onPick: () => void }) {
+  const extra = over ?? (cap && a.cost > cap * 1.02 ? a.cost - cap : 0);
   const { label, Icon } = WAYS[a.way];
   const o = a.flight ?? a.ride!;
   const stops = Math.max(o.out.stops, o.back?.stops ?? 0);
   return (
-    <button type="button" role="radio" aria-checked={on} className="way" onClick={() => !on && onPick()}>
+    <button type="button" role="radio" aria-checked={on} className="way" disabled={!!over && !on} onClick={() => !on && onPick()}>
       <Icon size={20} />
       <span className="what">
         <b>{label}</b>
@@ -373,6 +389,7 @@ function WayRow({ a, on, trip, cap, onPick }: { a: Arrival; on: boolean; trip: T
           {a.way === 'avion' && ' de vuelo'}
           {a.way === 'coche' ? ` · ${a.ride!.km.toLocaleString('es')} km` : ` · ${changes(stops, a.way === 'avion' ? 'escala' : 'cambio', a.way === 'avion' ? 'escalas' : 'cambios')}`}
           {(o.out.left ?? 0) > 15 && ` · te deja a ${o.out.left} km`}
+          {!!hopsCost(o) && ` · con ${money(hopsCost(o), trip.currency, 0)} de traslados`}
         </small>
       </span>
       <span className="price-tag">
@@ -385,10 +402,10 @@ function WayRow({ a, on, trip, cap, onPick }: { a: Arrival; on: boolean; trip: T
     </button>
   );
 }
-function RideRow({ r, trip, people, main, onPick }: { r: Ride; trip: Trip; people: string; main: boolean; onPick?: () => void }) {
+function RideRow({ r, trip, people, main, over, onPick }: { r: Ride; trip: Trip; people: string; main: boolean; over?: number; onPick?: () => void }) {
   const m = (n: number) => money(n, trip.currency, 0);
   return (
-    <Pickable onPick={onPick}>
+    <Pickable onPick={over ? undefined : onPick}>
       <span className="what">
         <b>{r.mode === 'coche' ? `En coche, ${r.km.toLocaleString('es')} km` : [...new Set([r.out.airlines, r.back?.airlines])].filter(Boolean).join(' y ')}</b>
         {[r.out, r.back].filter((l): l is Leg => !!l).map((l, i) => {
@@ -407,13 +424,14 @@ function RideRow({ r, trip, people, main, onPick }: { r: Ride; trip: Trip; peopl
             </small>
           );
         })}
-        {main && leftText(trip, r.out) && <small className="warned">{leftText(trip, r.out)}.</small>}
+        {main && !hopsCost(r) && leftText(trip, r.out) && <small className="warned">{leftText(trip, r.out)}.</small>}
         {main && r.reference && <small className="warned">Horario de otra semana: aún no hay datos del día de tu viaje.</small>}
         {main && (
           <small>
             Entre {m(r.low)} y {m(r.high)}, estimado{r.mode === 'coche' ? ' en gasolina, sin peajes' : ''}
           </small>
         )}
+        <Extras o={r} trip={trip} over={main ? undefined : over} />
       </span>
       <span className="price-tag">
         <b className="num">≈ {m(r.price)}</b>
@@ -474,7 +492,7 @@ function Outdoors({ trip, hikes, wild, items, wait, onSeek }: { trip: Trip; hike
   );
 }
 /** Con lo más barato posible, algo que hacer cada día: free tours y actividades de poco precio. */
-function Doing({ trip, tours, items, onSearch }: { trip: Trip; tours?: Tour[]; items: Item[]; onSearch: () => void }) {
+function Doing({ trip, tours, items, room, onSearch }: { trip: Trip; tours?: Tour[]; items: Item[]; /** Lo que queda del tope para actividades. */ room?: number; onSearch: () => void }) {
   const [all, setAll] = useState(false);
   const of = (t: Tour) => items.find((i) => i.title === t.title);
   const when = (t: Tour) => `${of(t)?.date ?? '9'}${of(t)?.time ?? ''}`;
@@ -482,6 +500,8 @@ function Doing({ trip, tours, items, onSearch }: { trip: Trip; tours?: Tour[]; i
   const inPlan = list.filter(of).length;
   const some = all ? list : list.slice(0, Math.max(inPlan, 2) + (inPlan ? 1 : 0));
   const m = (n: number) => money(n, trip.currency, 0);
+  // Las que ya están en el plan gastan de lo que queda.
+  const left = room === undefined ? undefined : room - items.filter((i) => i.kind === 'actividad' && i.auto && i.status === 'idea').reduce((n, i) => n + (i.price ?? 0) * (i.rate ?? 1), 0);
   const cost = (t: Tour) => (t.free ? `la voluntad, ≈ ${m(TIP * t.rate)}` : `${m((of(t)?.price ?? t.price! * t.rate * trip.travellers) / trip.travellers)}`) + (trip.travellers > 1 ? ' por persona' : '');
   return (
     <section className="section" aria-label="Actividades">
@@ -504,12 +524,12 @@ function Doing({ trip, tours, items, onSearch }: { trip: Trip; tours?: Tour[]; i
                 <OutRow
                   key={t.id}
                   title={t.title}
-                  text={[`${t.rating.toLocaleString('es', { maximumFractionDigits: 1 })}/5 (${t.reviews.toLocaleString('es')})`, t.minutes > 0 && hm(t.minutes), cost(t)].filter(Boolean).join(' · ')}
+                  text={[`${t.rating.toLocaleString('es', { maximumFractionDigits: 1 })}/5 (${t.reviews.toLocaleString('es')})`, t.minutes > 0 && hm(t.minutes), cost(t), !i && !within(tourCost(t, trip.travellers), left) && 'se pasa de tu tope'].filter(Boolean).join(' · ')}
                   url={i?.link ?? t.url}
                   thumb={t.thumb}
                   icon={<Ticket size={20} />}
                   item={i}
-                  onAdd={() => addTour(trip.id, t.id)}
+                  onAdd={!i && !within(tourCost(t, trip.travellers), left) ? undefined : () => addTour(trip.id, t.id)}
                 />
               );
             })}
@@ -620,7 +640,7 @@ function Videos({ trip, s, connected }: { trip: Trip; s: Search; connected: bool
     </section>
   );
 }
-function OutRow({ title, text, url, thumb, item, icon = <Mountain size={20} />, onAdd }: { title: string; text: string; url: string; thumb?: string; item?: Item; icon?: ReactNode; onAdd: () => Promise<unknown> }) {
+function OutRow({ title, text, url, thumb, item, icon = <Mountain size={20} />, onAdd }: { title: string; text: string; url: string; thumb?: string; item?: Item; icon?: ReactNode; /** Sin ella no se puede añadir. */ onAdd?: () => Promise<unknown> }) {
   const [lost, setLost] = useState(false);
   return (
     <div className="row out">
@@ -634,7 +654,7 @@ function OutRow({ title, text, url, thumb, item, icon = <Mountain size={20} />, 
         <span className="icon-btn">
           <Check size={19} role="img" aria-label="En tu plan" />
         </span>
-      ) : (
+      ) : onAdd && (
         <button type="button" className="icon-btn" aria-label={`Añadir ${title} al plan`} onClick={() => void onAdd().then(() => toast('Añadido al plan, sin día'))}>
           <Plus size={20} />
         </button>
@@ -657,7 +677,7 @@ function Options<T extends { id: string }>({ list, chosen, row, book }: { list: 
       {rest.length > 0 && (
         <details className="sources more">
           <summary>
-            Cambiar por otra opción ({rest.length})
+            {main ? 'Cambiar por otra opción' : 'Ver lo que he encontrado'} ({rest.length})
           </summary>
           <div className="rows cards">{rest.map((o) => row(o, false))}</div>
         </details>
@@ -693,10 +713,20 @@ function Pickable({ onPick, children }: { onPick?: () => void; children: ReactNo
     <div className="option">{children}</div>
   );
 }
-function FlightRow({ f, trip, main, onPick }: { f: Flight; trip: Trip; main: boolean; onPick?: () => void }) {
+/** Los traslados largos que pide lo barato, y si con ellos se pasa del tope. */
+function Extras({ o, trip, over }: { o: { hops?: Hop[] }; trip: Trip; over?: number }) {
+  return (
+    <>
+      {!!hopsCost(o) && <small>{hopText(o)}. Traslados: unos {money(hopsCost(o), trip.currency, 0)} más.</small>}
+      {over !== undefined && <OverCap over={over} trip={trip} />}
+    </>
+  );
+}
+const OverCap = ({ over, trip }: { over: number; trip: Trip }) => <small className="warned">Se pasa {money(over, trip.currency, 0)} de tu tope.</small>;
+function FlightRow({ f, trip, main, over, onPick }: { f: Flight; trip: Trip; main: boolean; over?: number; onPick?: () => void }) {
   const names = [...new Set([f.out.airlines, f.back?.airlines])].filter(Boolean).join(' y ');
   return (
-    <Pickable onPick={onPick}>
+    <Pickable onPick={over ? undefined : onPick}>
       <span className="what">
         <b>{names}</b>
         {[f.out, f.back].filter((l): l is Leg => !!l).map((l, i) => (
@@ -708,22 +738,25 @@ function FlightRow({ f, trip, main, onPick }: { f: Flight; trip: Trip; main: boo
         ))}
         {!main && f.seller && <small>En {f.seller}</small>}
         {main && <small>{f.bags.hold ? 'Con maleta facturada' : f.bags.cabin ? 'Con maleta de cabina' : 'Solo bolso pequeño incluido'}</small>}
+        <Extras o={f} trip={trip} over={main ? undefined : over} />
       </span>
       <Price o={f} trip={trip} more={trip.travellers > 1 ? `para ${trip.travellers}` : f.back ? 'ida y vuelta' : ''} />
     </Pickable>
   );
 }
-function StayRow({ h, trip, main, onPick }: { h: Stay; trip: Trip; main: boolean; onPick?: () => void }) {
+function StayRow({ h, trip, main, over, onPick }: { h: Stay; trip: Trip; main: boolean; over?: number; onPick?: () => void }) {
   const n = daysBetween(h.from, h.to);
   const [lost, setLost] = useState(false);
   return (
-    <Pickable onPick={onPick}>
+    <Pickable onPick={over ? undefined : onPick}>
       <span className="shot-small">{h.thumb && !lost ? <img src={h.thumb} alt="" loading="lazy" onError={() => setLost(true)} /> : <KindIcon kind="alojamiento" />}</span>
       <span className="what">
         <b>{h.name}</b>
         <small>{main ? stayNote(h) : [h.score > 0 && `${h.score.toLocaleString('es')}/10`, h.stars > 0 && `${h.stars}★`].filter(Boolean).join(' · ')}</small>
         {h.rooms && <small>{h.rooms === 1 ? '1 habitación' : `${h.rooms} habitaciones`} para {trip.travellers}</small>}
-        <small>A {h.km < 10 ? h.km.toLocaleString('es', { maximumFractionDigits: 1 }) : Math.round(h.km)} km del centro</small>
+        <small>A {h.km < 10 ? h.km.toLocaleString('es', { maximumFractionDigits: 1 }) : Math.round(h.km)} km {h.near || h.extra ? `de ${trip.destination.split(',')[0]}${h.near ? `, cerca del aeropuerto ${h.near}` : ''}` : 'del centro'}</small>
+        {h.extra && <small className="warned">Ir y venir cada día: unos {money(h.extra, trip.currency, 0)} más.</small>}
+        {!main && over !== undefined && <OverCap over={over} trip={trip} />}
       </span>
       <Price o={h} trip={trip} more={`${money(cost(h) / n, trip.currency, 0)} la noche`} />
     </Pickable>

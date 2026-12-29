@@ -1,6 +1,7 @@
 import { distanceKm } from './airports';
 import { NetError, rate } from './api';
 import { addDays, daysBetween, today, weekday } from './dates';
+import { hopCost } from './reach';
 import type { Leg, Level, Ride } from './types';
 
 /*
@@ -239,7 +240,7 @@ export async function findRides(q: LandQuery): Promise<{ rides: Ride[]; error?: 
 const HOUR: Record<Level, number> = { barato: 0.1, mochilero: 5, medio: 12, comodo: 22, lujo: 40 };
 
 /** Euros que cuesta, más o menos, llegar desde una estación o un aeropuerto que queda lejos. */
-export const lastStretch = (left: number | undefined, people: number, legs: number) => Math.max(0, (left ?? 0) - 15) * 0.1 * people * legs;
+export const lastStretch = (left: number | undefined, people: number, legs: number) => hopCost((left ?? 0) * 1.25, people) * legs;
 
 /** Precio más el valor del tiempo, puerta a puerta. En avión hay que sumar ir al aeropuerto, los controles y volver. Cuanto menos, mejor. */
 export function wayScore(o: { cost: number; minutes: number; legs: number; plane: boolean; left?: number }, level: Level, people: number, fx: number, cap?: number) {

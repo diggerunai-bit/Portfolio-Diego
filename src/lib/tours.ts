@@ -90,8 +90,9 @@ export function fits(t: Tour, d: TourDay): { time: string; end: string; slot?: T
   return undefined;
 }
 
-/** Una actividad para cada día que se pueda, empezando por los días con menos donde elegir y sin repetir tema. */
-export function pickTours(tours: Tour[], days: TourDay[]): TourPick[] {
+/** Una actividad para cada día que se pueda, empezando por los días con menos donde elegir y sin repetir tema. Entre todas no pasan de lo que quede. */
+export function pickTours(tours: Tour[], days: TourDay[], spend: { people: number; left?: number } = { people: 1 }): TourPick[] {
+  let money = spend.left ?? Infinity;
   const left = days.map((d) => ({ d, n: tours.filter((t) => fits(t, d)).length })).filter((x) => x.n).sort((a, b) => a.n - b.n);
   const used = new Set<string>();
   const themes = new Map<number, number>();
@@ -100,7 +101,7 @@ export function pickTours(tours: Tour[], days: TourDay[]): TourPick[] {
     let best: { score: number; pick: TourPick } | undefined;
     for (const tour of tours) {
       const at = used.has(tour.id) ? undefined : fits(tour, d);
-      if (!at) continue;
+      if (!at || tourCost(tour, spend.people, at.slot) > money) continue;
       const other = (at.slot?.es ?? !tour.foreign) ? 0 : 8;
       // Tampoco apetece un paseo guiado cada día: poco a poco compensa pagar algo por cambiar.
       const walks = tour.free ? 6 * out.filter((p) => p.tour.free).length : 0;
@@ -110,6 +111,7 @@ export function pickTours(tours: Tour[], days: TourDay[]): TourPick[] {
     }
     if (!best) continue;
     const { tour } = best.pick;
+    money -= tourCost(tour, spend.people, best.pick.slot);
     used.add(tour.id);
     themes.set(themeOf(tour.title), (themes.get(themeOf(tour.title)) ?? 0) + 1);
     out.push(best.pick);

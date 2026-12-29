@@ -68,14 +68,18 @@ function QuoteText({ trip }: { trip: Trip | undefined }) {
   if (!asked) return null;
   if (!done) return <>Mirando lo que cuesta ir esos días…</>;
   const show = (n: number) => money(n, trip!.currency, 0);
-  const parts = [quote?.go !== undefined && `${GO[quote.way!]} ${show(quote.go)}`, quote?.stay !== undefined && `alojamiento ${show(quote.stay)}`].filter(Boolean);
+  const parts = [
+    quote?.go !== undefined && `${GO[quote.way!]} ${show(quote.go)}`, quote?.stay !== undefined && `alojamiento ${show(quote.stay)}`, quote?.hops && `traslados unos ${show(quote.hops)}`,
+  ].filter(Boolean);
+  const known = quote?.go !== undefined && quote.stay !== undefined;
   if (!parts.length) return <>No he podido mirar el precio de esos días. Saldrá al buscar el viaje.</>;
   return (
     <>
       {parts.length > 1 && <b>{show(quote!.total)}: </b>}
       {parts.join(' + ')}
-      {parts.length > 1 && trip!.level === 'barato' && '. Las actividades van aparte'}
-      {parts.length < 2 && (quote!.go === undefined ? '. Falta el precio de llegar' : '. Falta el precio de dormir')}
+      {quote!.note && `. ${quote!.note}`}
+      {quote!.over ? <span className="warned">. Te pasas {show(quote!.over)} de tu tope: lo que no quepa no lo pondré en el plan</span> : known && trip!.level === 'barato' && '. Las actividades van aparte'}
+      {!known && (quote!.go === undefined ? '. Falta el precio de llegar' : '. Falta el precio de dormir')}
     </>
   );
 }

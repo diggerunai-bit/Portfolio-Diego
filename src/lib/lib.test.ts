@@ -6,7 +6,7 @@ import { better, costOf, DIFFICULTIES, MODELS, ROUTES, sortQuestion } from './mo
 import airportsJson from '../data/airports.json';
 
 import { rank, type Airport } from './airports';
-import { arrange, arrivals, blend, bounds, flightItems, freeHours, hikeDays, hikeItem, leftText, pickArrival, priceKey, readWishes, rideItems, searchKey, stayCap, tourDays, tourItem } from './autoplan';
+import { arrange, arrivals, blend, bounds, flightItems, freeHours, hikeDays, hikeItem, hopText, leftText, pickArrival, priceKey, readWishes, rideItems, roomFor, searchKey, stayCap, stayQuery, tourDays, tourItem, within } from './autoplan';
 import { wikiToMarkdown, yearBefore } from './api';
 import { readZip } from './backup';
 import { DEFAULT_SHARES, KINDS, LEVELS, missingNights, money, nightGaps, nightlyCap, normalizeShares, parseNumber, summarize } from './budget';
@@ -16,9 +16,10 @@ import { activityLinks, flightLinks, foodLinks, landLinks, outdoorLinks, stayLin
 import { climb, effort, hikeText, isWild, pickHikes, sample, trace } from './outdoors';
 import { airlineName } from './airlines';
 import { gradeOf, monthPrices, nextMonth, weeksOf } from './calendar';
-import { amount, cheapest, findFlights, findStays, rankFlights, rankStays, readLastminute, readReply, readStays, settled, varied, type StayMemo } from './prices';
+import { amount, cheapest, commute, findCheapest, findFlights, findStays, rankFlights, rankStays, readLastminute, readReply, readStays, settled, varied, type StayMemo } from './prices';
 import { findVideos, readVideos, testYoutube } from './videos';
 import { cleanTitle, confirmTours, findTours, fits, pickTours, readDates, shortlist, sureOnly, themeOf, tourCost, tourLink, type TourDay } from './tours';
+import { byRoad, cityCodes, hopCost, reach, sides } from './reach';
 import { estimate, lastStretch, rankTrips, readItinerary, referenceDay, type Itinerary } from './routes';
 import type { Expense, Flight, Hike, Item, Leg, Ride, Stay, Tour, Trip } from './types';
 
@@ -450,7 +451,8 @@ describe('lo más barato posible', () => {
     const pick = (f: Flight, ...r: Ride[]) => pickArrival({ ...trip, level: 'barato' }, arrivals([f], r), 1)?.way;
     expect(pick(fly('f', 90, near), ride('bus', 95, { minutes: 700 }), ride('coche', 40))).toBe('avion');
     expect(pick(fly('f', 90, { ...near, left: 72 }), ride('bus', 95, { minutes: 700 }))).toBe('bus');
-    expect(lastStretch(72, 2, 2)).toBeCloseTo(22.8);
+    expect(lastStretch(72, 2, 2)).toBeCloseTo(44.8);
+    expect(lastStretch(12, 2, 2)).toBe(0);
     expect(lastStretch(undefined, 2, 2)).toBe(0);
   });
   /** Un trivago de mentira: enseña dos de los que caben en el tope, sin orden, como el de verdad. */
@@ -475,7 +477,6 @@ describe('lo más barato posible', () => {
     expect(r.list.map((s) => s.price / 3)).toEqual([41, 60, 90, 120, 180]);
     expect(asked.map((a) => a.max)).toEqual([undefined, 120, 90, 60, 41]);
     expect([r.over, r.list[0]!.rooms]).toEqual([false, undefined]);
-    expect((await findStays({ ...q, adults: 2, cap: 30 })).over).toBe(true);
   });
   it('para cuatro compara una habitación con dos', async () => {
     trivago([{ id: 'dos', night: 90, rooms: 2 }, { id: 'juntos', night: 60, rooms: 1 }, { id: 'ambos', night: 100, rooms: 1 }, { id: 'ambos', night: 95, rooms: 2 }]);
@@ -505,6 +506,105 @@ describe('lo más barato posible', () => {
     const asked = trivago([]);
     expect((await findStays({ ...q, adults: 2 })).list).toEqual([]);
     expect(asked).toHaveLength(1);
+  });
+  const port = (code: string, lat: number, lon: number, country = 'ES') => ({ code, name: code, city: code, country, lat, lon, large: true });
+  it('solo cuenta los aeropuertos a los que se llega por carretera', () => {
+    const list = [port('AGP', 36.7, -4.5), port('PMI', 39.5, 2.7), port('MLN', 35.3, -2.9), port('LGW', 51.1, -0.2, 'GB'), port('LEJ', 40, 0), port('NADA', 41, 0)];
+    const table = {
+      distances: [[0, 135e3, 275e3, 142e3, 200e3, 320e3, null]], durations: [[0, 6800, 27000, 6500, 9000, 11000, null]],
+      destinations: [0, 200, 20, 157000, 20, 20, 20].map((distance) => ({ distance })),
+    };
+    // Fuera: con ferri, sin carretera, al otro lado del canal, demasiado lejos y sin camino.
+    expect(byRoad(list, table, 300, 'ES')).toEqual([['AGP', 135]]);
+    expect(byRoad(list.slice(3, 4), { distances: [[0, 50e3]], durations: [[0, 4000]] }, 300, 'GB')).toEqual([['LGW', 50]]);
+  });
+  it('si el servidor de carreteras no contesta, valen los de alrededor; y uno entre medias cuenta en un solo lado', async () => {
+    vi.stubGlobal('fetch', async () => new Response('', { status: 500 }));
+    const madrid = await reach({ lat: 40.42, lon: -3.7 }, 300, 'MAD');
+    expect([...madrid.keys()]).toEqual(['MAD']);
+    expect(madrid.get('MAD')).toBeLessThan(20);
+    const { home, there } = await sides({ lat: 41.65, lon: -0.88 }, { lat: 41.39, lon: 2.17 }, 'ZAZ', 'BCN');
+    expect([[...home.keys()][0], [...there.keys()][0]]).toEqual(['ZAZ', 'BCN']);
+    expect([...home.keys()].filter((c) => there.has(c))).toEqual([]);
+  });
+  it('estima lo que cuesta ir a un aeropuerto lejano y agrupa los de una ciudad', () => {
+    expect([hopCost(18, 2), hopCost(100, 1), hopCost(100, 2)]).toEqual([0, 12, 24]);
+    expect(cityCodes(['LHR', 'STN', 'SOU', 'LTN'])).toEqual(['LON', 'SOU']);
+  });
+  it('pregunta por capas en los dos buscadores: desde casa, desde cerca y desde todos', async () => {
+    const asked: { url: string; a: Record<string, unknown> }[] = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      asked.push({ url, a: JSON.parse(init.body as string).params.arguments });
+      return new Response(JSON.stringify({ result: { structuredContent: { itineraries: [], flights: [] } } }));
+    });
+    const both = { home: new Map([['GRX', 18], ['AGP', 135], ['SVQ', 252]]), there: new Map([['FCO', 30], ['CIA', 15], ['PSR', 200]]) };
+    expect(await findCheapest({ start: '2027-04-20', end: '2027-04-24', adults: 1, currency: 'EUR' }, both)).toEqual([]);
+    const [kiwi, last] = [asked.filter((x) => x.url.includes('kiwi')), asked.filter((x) => x.url.includes('lastminute'))];
+    expect(kiwi.map(({ a }) => [a.flyFrom, a.flyTo, a.sort])).toEqual([['GRX', 'FCO,CIA', 'price'], ['GRX,AGP,SVQ', 'FCO,CIA,PSR', 'price']]);
+    expect(last.map(({ a }) => `${a.departure}-${a.arrival}`)).toEqual(['GRX-ROM', 'GRX-PSR', 'AGP-ROM', 'AGP-PSR', 'SVQ-ROM', 'SVQ-PSR']);
+    vi.stubGlobal('fetch', async () => new Response('', { status: 500 }));
+    await expect(findCheapest({ start: '2027-04-20', adults: 1, currency: 'EUR' }, both)).rejects.toThrow(/Kiwi/);
+  });
+
+  const hop = (part: 'sale' | 'llega' | 'va' | 'vuelve', from: string, to: string, km: number, price: number) => ({ part, from, to, km, price });
+  const roma: Trip = { ...trip, destination: 'Roma, Italia', level: 'barato', airport: 'FCO', budget: 300, start: '2027-04-20', end: '2027-04-24', lat: 41.89, lon: 12.51 };
+  const lejos: Flight = {
+    ...fly('x', 56), out: leg({ from: 'AGP', to: 'PSR', dep: '2027-04-20T07:10', arr: '2027-04-20T09:50' }), back: leg({ from: 'PSR', to: 'SVQ', dep: '2027-04-24T18:00', arr: '2027-04-24T20:45' }),
+    hops: [hop('sale', 'Granada', 'aeropuerto de Málaga', 135, 15), hop('llega', 'aeropuerto de Pescara', 'Roma', 200, 20), hop('va', 'Roma', 'aeropuerto de Pescara', 200, 20), hop('vuelve', 'aeropuerto de Sevilla', 'Granada', 252, 24)],
+  };
+  it('los traslados largos van en el precio, en el plan y en las horas libres', () => {
+    expect(arrivals([lejos], [])[0]!.cost).toBe(135);
+    expect(hopText(lejos)).toBe('Sales de Málaga (135 km), llegas a Pescara (200 km) y vuelves a Sevilla (252 km)');
+    const items = flightItems(roma, lejos);
+    expect(items.filter((i) => i.hop).map((i) => [i.title, i.date!.slice(8), i.time, i.price])).toEqual([
+      ['Ir al aeropuerto de Málaga', '20', '03:14', 15], ['Ir a Roma', '20', '10:20', 20], ['Ir al aeropuerto de Pescara', '24', '13:09', 20], ['Volver a casa', '24', '21:15', 24],
+    ]);
+    expect(items.find((i) => i.hop)!.notes).toMatch(/sale a las 07:10/);
+    expect(items.find((i) => i.hop)!.kind).toBe('transporte');
+    // Se cuenta desde que se llega a Roma, no desde que se aterriza, y hasta que hay que salir de allí.
+    expect(bounds(roma, items)).toMatchObject({ from: { time: '13:11', land: true }, to: { time: '13:09', land: true } });
+  });
+  it('dormir junto a un aeropuerto lejano solo compensa si ahorra más de lo que cuesta ir y venir', () => {
+    const q = { lat: 45.46, lon: 9.19, nights: 4, adults: 1, gate: { code: 'BGY', name: 'Milan Bergamo', lat: 45.67, lon: 9.7 } };
+    expect(commute({ lat: 45.5, lon: 9.2 }, q)).toBe(0);
+    const beside = commute({ lat: 45.67, lon: 9.69 }, q);
+    expect(beside).toBeGreaterThan(25);
+    expect(commute({ lat: 45.67, lon: 9.69 }, { ...q, nights: 2 })).toBeLessThan(2);
+    expect(commute({ lat: 45.67, lon: 9.69 }, { ...q, adults: 2 })).toBeCloseTo(beside * 2);
+  });
+  it('mira camas en el destino por su nombre y alrededor del aeropuerto, y descarta las de otro sitio', async () => {
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', async (_: string, init: RequestInit) => {
+      const { name, arguments: a } = JSON.parse(init.body as string).params;
+      asked.push(a.query ?? `${name.includes('radius')} ${a.latitude}`);
+      const h = (id: string, lat: number, lon: number, price: number) => ({ accommodation_id: id, accommodation_name: id, latitude: lat, longitude: lon, deals: [{ advertiser: 'x', currency: 'EUR', price_per_stay: `${price} €`, deal_url: 'https://x.es' }] });
+      const accommodations = a.query === 'Milán, Italia' ? [h('nombre', 45.5, 9.2, 91), h('otro milán', 5, 5, 10)] : a.query === 'BGY' ? [h('aeropuerto', 45.67, 9.69, 80)] : a.latitude === 45.46 ? [h('centro', 45.46, 9.19, 150)] : [];
+      return new Response(JSON.stringify({ result: { structuredContent: { accommodations } } }));
+    });
+    const milan = { ...roma, destination: 'Milán, Italia', lat: 45.46, lon: 9.19 };
+    const q = stayQuery(milan, '2027-04-20', '2027-04-24', 40, { code: 'BGY', name: 'Milan Bergamo', lat: 45.67, lon: 9.7 });
+    expect(q.cap).toBeUndefined();
+    const { list } = await findStays(q);
+    expect(list.map((s) => [s.id, s.near, !!s.extra])).toEqual([['nombre', undefined, false], ['aeropuerto', 'Milan Bergamo', true], ['centro', undefined, false]]);
+    expect(new Set(asked)).toEqual(new Set(['true 45.46', 'Milán, Italia', 'true 45.67', 'Milan Bergamo airport', 'BGY']));
+    // En los demás niveles se pregunta como siempre.
+    expect(stayQuery({ ...milan, level: 'medio' }, '2027-04-20', '2027-04-24', 40)).not.toHaveProperty('name');
+  });
+  it('el tope no se pasa: cuenta lo tuyo, lo ya elegido y los gastos', () => {
+    const item = (p: Partial<Item>): Item => ({ id: 'i', tripId: 't', kind: 'otro', title: '', status: 'idea', auto: true, createdAt: 0, ...p });
+    const items = [item({ kind: 'vuelo', price: 50, rate: 2 }), item({ kind: 'transporte', hop: 'llegar', price: 10 }), item({ kind: 'alojamiento', price: 80 }), item({ kind: 'transporte', hop: 'dormir', price: 5 }), item({ kind: 'actividad', price: 20 }), item({ kind: 'comida', price: 30, auto: undefined })];
+    const spent = [{ id: 'e', tripId: 't', kind: 'otro', title: '', amount: 7, currency: 'EUR', rate: 1, date: '' }] as Expense[];
+    const left = (what: 'todo' | 'llegar' | 'dormir' | 'hacer') => roomFor(roma, items, spent, what);
+    expect([left('todo'), left('llegar'), left('dormir'), left('hacer')]).toEqual([263, 178, 153, 68]);
+    // Lo ya reservado cuenta siempre.
+    expect(roomFor(roma, [item({ kind: 'vuelo', price: 100, status: 'reservado' })], [], 'llegar')).toBe(200);
+    expect([roomFor({ ...roma, budget: undefined }, items, spent, 'todo'), roomFor({ ...roma, level: 'medio' }, items, spent, 'todo')]).toEqual([undefined, undefined]);
+    expect([within(100.4, 100), within(101, 100), within(1e9, undefined)]).toEqual([true, false, true]);
+  });
+  it('lo que se pasa del tope no se elige, ni aunque se haya pedido ir así', () => {
+    const list = arrivals([fly('f', 90, near)], [ride('bus', 60, { minutes: 700 })]);
+    const pick = (cap?: number, by?: Trip['by']) => pickArrival({ ...roma, by }, list, 1, cap)?.way;
+    expect([pick(undefined, 'avion'), pick(80, 'avion'), pick(80), pick(50)]).toEqual(['avion', 'bus', 'bus', undefined]);
   });
   it('en Buscar enseña albergues y ordena por precio sin poner tope', () => {
     const l = stayLinks({ to: 'Lisboa', adults: 1, currency: 'EUR', level: 'barato' });
@@ -549,6 +649,10 @@ describe('actividades', () => {
     // Cuenta lo que vale ese día, no el «desde».
     const dear = [tour('a', 'Paseo en barca', { d1: [{ time: '10:00', price: 24 }] }, { price: 9 }), tour('b', 'Cata de vinos', { d1: [{ time: '10:00', price: 14 }] }, { price: 14 })];
     expect(pickTours(dear, [day('d1')])[0]!.tour.id).toBe('b');
+    // Entre todas no pasan de lo que quede del tope; con justo para una, solo una.
+    const paid = ['Kayak', 'Cata de vinos'].map((n, i) => tour(`p${i}`, n, { d1: at('10:00'), d2: at('10:00') }, { price: 15 }));
+    const spend = (left?: number, people = 1) => pickTours(paid, [day('d1'), day('d2')], { people, left }).length;
+    expect([spend(), spend(30), spend(29), spend(29, 2)]).toEqual([2, 2, 1, 0]);
     expect(sureOnly([dear[0]!, tour('c', 'Free tour', { d1: at('10:00') })]).map((t) => t.days.d1!.length)).toEqual([0, 1]);
   });
   it('respeta lo ocupado, prefiere español y pone hora a las entradas sin horario', () => {
