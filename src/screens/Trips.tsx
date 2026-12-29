@@ -7,10 +7,12 @@ import { countdown, dayShort, phase, rangeLabel } from '../lib/dates';
 import { all, get, put, uid, useLive, useSettings } from '../lib/db';
 import { addDemo } from '../lib/demo';
 import { planTrip } from '../lib/autoplan';
+import { cityOf } from '../lib/links';
 import { setCover } from '../lib/media';
 import { Wants } from './Prepare';
 import type { Level, Trip } from '../lib/types';
 import { AirportInput, CityInput, Cover, Empty, Field, go, NumberInput, Seg, Sheet, toast } from '../ui/base';
+import { DatesField } from '../ui/Dates';
 
 export const sortTrips = (a: Trip, b: Trip) => (a.start ?? '9').localeCompare(b.start ?? '9') || a.createdAt - b.createdAt;
 
@@ -178,18 +180,23 @@ export function TripSheet({ trip, onClose }: { trip?: Trip; onClose: () => void 
             }}
           />
         </Field>
-        <div className="cols">
-          <Field label="Ida">
-            <input
-              type="date"
-              value={t.start ?? ''}
-              onChange={(e) => up({ start: e.target.value || undefined, end: t.end && e.target.value > t.end ? e.target.value : t.end })}
-            />
-          </Field>
-          <Field label="Vuelta">
-            <input type="date" value={t.end ?? ''} min={t.start} onChange={(e) => up({ end: e.target.value || undefined })} />
-          </Field>
-        </div>
+        <Field label="Viajeros">
+          <NumberInput value={t.travellers} onChange={(n) => up({ travellers: n && Math.max(1, Math.round(n)) })} />
+        </Field>
+        <DatesField
+          start={t.start}
+          end={t.end}
+          onChange={({ start, end }) => up({ start, end })}
+          query={
+            t.lat !== undefined && t.lon !== undefined && t.destination
+              ? {
+                  name: cityOf(t.destination), lat: t.lat, lon: t.lon, origin: t.origin ?? (trip ? undefined : settings.origin), airport: t.airport,
+                  adults: Math.min(t.travellers || 1, 9), level: t.level ?? 'medio', currency: t.currency ?? settings.currency, by: t.by,
+                }
+              : undefined
+          }
+          missing={t.destination?.trim() ? 'Elige el destino de la lista que sale al escribirlo y te digo qué días sale más barato.' : undefined}
+        />
         <div className="field">
           <span className="field-label">Presupuesto</span>
           <Seg<'cifra' | 'barato'>
@@ -212,9 +219,6 @@ export function TripSheet({ trip, onClose }: { trip?: Trip; onClose: () => void 
             </select>
           </Field>
         </div>
-        <Field label="Viajeros">
-          <NumberInput value={t.travellers} onChange={(n) => up({ travellers: n && Math.max(1, Math.round(n)) })} />
-        </Field>
         {!cheap && (
           <div className="field">
             <span className="field-label">Cómo quieres viajar</span>

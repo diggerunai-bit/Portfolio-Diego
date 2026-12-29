@@ -9,8 +9,8 @@ import type { Flight, Leg, Level, Stay } from './types';
  * Son sus buscadores públicos para asistentes (protocolo MCP): sin clave y accesibles desde el navegador.
  * Las condiciones de Kiwi.com no permiten el uso comercial.
  */
-const KIWI = 'https://mcp.kiwi.com';
-const LASTMINUTE = 'https://mcp.lastminute.com/mcp';
+export const KIWI = 'https://mcp.kiwi.com';
+export const LASTMINUTE = 'https://mcp.lastminute.com/mcp';
 const TRIVAGO = 'https://mcp.trivago.com/mcp';
 
 interface ToolResult {
@@ -99,7 +99,7 @@ const leg = (l: KiwiLeg): Leg => ({
   airlines: [...new Set(l.segments.map((s) => airlineName(s.carrier, s.carrierName)))].join(' y '),
   numbers: l.segments.map((s) => s.flightNumber).join(', '),
 });
-const dmy = (iso: string) => iso.split('-').reverse().join('/');
+export const dmy = (iso: string) => iso.split('-').reverse().join('/');
 
 async function kiwi(q: FlightQuery, cabin: 'M' | 'C', direct = false, currency = q.currency): Promise<Flight[]> {
   const r = await callTool(KIWI, 'Kiwi.com', 'search-flight', {

@@ -381,6 +381,50 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 .ask { position: fixed; z-index: 15; right: max(16px, calc(50vw - 324px)); bottom: calc(78px + env(safe-area-inset-bottom)); width: 52px; height: 52px; border-radius: 99px; background: var(--ink); color: var(--bg); display: grid; place-items: center; box-shadow: var(--shadow); }
 [data-style='salidas'] .ask { background: var(--accent); color: var(--on-accent); border-radius: var(--r-lg); }
 
+/* ---------- Calendario con precios ---------- */
+
+.dates-btn { width: 100%; min-height: 48px; display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: var(--r); background: var(--soft); text-align: left; }
+.dates-btn > span { flex: 1; min-width: 0; }
+.dates-btn svg { color: var(--ink-2); flex: none; }
+.dates-sum { flex: 1 0 100%; font-size: 15px; margin: 0; }
+.sheet-foot:has(.dates-sum) { flex-wrap: wrap; }
+.stepper { display: flex; align-items: center; gap: 8px; margin: 14px 0 6px; }
+.stepper > span { flex: 1; font-size: 15px; }
+.stepper .icon-btn { background: var(--soft); }
+.stepper b { min-width: 74px; text-align: center; font-weight: 600; font-size: 15px; }
+.cal-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px -8px 4px; }
+.cal-head select { flex: 0 1 220px; min-height: 40px; padding: 6px 34px 6px 14px; font-weight: 600; text-align: center; text-align-last: center; }
+.cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px 2px; }
+.cal-dow { text-align: center; font-size: 12px; color: var(--ink-2); padding: 4px 0; }
+.cal-day { height: 47px; display: grid; align-content: center; justify-items: center; gap: 1px; border-radius: 9px; font-size: 16px; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.cal-day small { font-size: 10.5px; font-weight: 650; line-height: 1.2; min-height: 13px; letter-spacing: -0.02em; }
+.cal-day:disabled { color: var(--ink-3); opacity: 0.55; }
+.cal-day.now { box-shadow: inset 0 0 0 1px var(--ink-3); }
+.cal-day.g0 { background: var(--good-soft); }
+.cal-day.g3 { background: var(--warn-soft); }
+.cal-day.g4 { background: var(--bad-soft); }
+.g0 small, .g1 small, .cal-key .g0 { color: var(--good); }
+.g2 small, .cal-key .g2 { color: var(--ink-2); }
+.g3 small { color: var(--warn); }
+.g4 small, .cal-key .g4 { color: var(--bad); }
+.cal-day.in { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.cal-day.edge { background: var(--accent); color: var(--on-accent); font-weight: 650; box-shadow: none; }
+.cal-day.edge small { color: inherit; }
+.cal-key { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; font-size: 13px; color: var(--ink-2); margin: 10px 0 0; }
+.cal-key span { font-weight: 650; }
+.cal-key span:not(:first-child) { margin-left: 12px; }
+.cal-note { margin: 10px 0 0; min-height: 2.8em; }
+.btn.best { width: 100%; margin-top: 12px; height: auto; white-space: normal; line-height: 1.3; }
+.cal-weeks { margin-top: 20px; }
+.cal-weeks h3 { margin-bottom: 8px; }
+.week { width: 100%; display: flex; align-items: center; gap: 12px; text-align: left; }
+.week .what { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.week .what b { font-weight: 600; }
+.week .what small { font-size: 14px; color: var(--ink-2); }
+.week[aria-pressed='true'] { box-shadow: inset 0 0 0 2px var(--accent) !important; }
+.price-tag small.cheap { color: var(--good); font-weight: 600; }
+.price-tag small.dear { color: var(--bad); font-weight: 600; }
+
 /* ---------- Plan ---------- */
 
 .hints { display: grid; gap: 8px; margin-bottom: 20px; }

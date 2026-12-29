@@ -1,0 +1,269 @@
+import { CalendarDays, ChevronLeft, ChevronRight, Minus, Plus } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { money } from '../lib/budget';
+import { cheapestDay, monthPrices, nextMonth, type DateQuery, type Grade, type MonthPrices } from '../lib/calendar';
+import { addDays, cap, dayLong, dayShort, daysBetween, eachDay, rangeLabel, today, weekday } from '../lib/dates';
+import { NetError } from '../lib/api';
+import { Seg, Sheet } from './base';
+
+type Range = { start?: string; end?: string };
+type Mode = 'flexibles' | 'exactas';
+const MARK = ['€', '€', '€€', '€€€', '€€€'] as const;
+const WORD = ['muy barato', 'barato', 'precio normal', 'caro', 'muy caro'] as const;
+const monthName = (m: string, year = true) =>
+  new Intl.DateTimeFormat('es', { month: 'long', ...(year ? { year: 'numeric' } : {}), timeZone: 'UTC' }).format(Date.UTC(+m.slice(0, 4), +m.slice(5, 7) - 1, 1));
+const nightsText = (n: number) => (n === 1 ? '1 noche' : `${n} noches`);
+const COVERS = { todo: 'vuelo y alojamiento', vuelo: 'solo el vuelo', dormir: 'solo el alojamiento' } as const;
+
+function usePrices(q: DateQuery | undefined, month: string) {
+  const key = JSON.stringify([q, month]);
+  const [got, set] = useState<{ key: string; data?: MonthPrices; error?: string }>();
+  const [again, retry] = useState(0);
+  useEffect(() => {
+    if (!q || month < today().slice(0, 7)) return;
+    let live = true;
+    // Al pasar meses o sumar noches deprisa solo se pregunta por lo último.
+    const t = setTimeout(() => {
+      monthPrices(q, month, (data) => live && set({ key, data })).then(
+        (data) => live && set({ key, data }),
+        (e: unknown) => live && set({ key, error: e instanceof NetError ? e.message : 'No he podido mirar los precios' }),
+      );
+    }, 250);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, again]);
+  return { ...(got?.key === key ? got : undefined), retry: () => (set(undefined), retry((n) => n + 1)) };
+}
+
+/** Botón con las fechas del viaje. Abre un calendario que dice qué días y semanas sale más barato. */
+export function DatesField({ start, end, onChange, query, missing }: Range & { onChange: (r: Range) => void; query?: Omit<DateQuery, 'nights'>; missing?: string }) {
+  const [open, setOpen] = useState(false);
+  const n = start && end ? daysBetween(start, end) : 0;
+  return (
+    <div className="field">
+      <span className="field-label">Fechas</span>
+      <button type="button" className="dates-btn" onClick={() => setOpen(true)}>
+        <CalendarDays size={19} />
+        <span>{start ? `${rangeLabel(start, end)}${n ? ` · ${nightsText(n)}` : ''}` : 'Elegir fechas'}</span>
+        <ChevronRight size={18} />
+      </button>
+      {!start && <span className="field-hint">Te enseño qué días y semanas sale más barato.</span>}
+      {open && <DatesSheet start={start} end={end} query={query} missing={missing} onClose={() => setOpen(false)} onChange={onChange} />}
+    </div>
+  );
+}
+
+function DatesSheet({ start: from, end: to, query, missing, onClose, onChange }: Range & { query?: Omit<DateQuery, 'nights'>; missing?: string; onClose: () => void; onChange: (r: Range) => void }) {
+  const now = today();
+  const [{ start, end }, setRange] = useState<Range>({ start: from, end: to });
+  const [nights, setNights] = useState(Math.max(1, from && to ? daysBetween(from, to) : 4));
+  const [mode, setMode] = useState<Mode>(from && (from < now || from === to) ? 'exactas' : 'flexibles');
+  const [month, setMonth] = useState((from ?? addDays(now, 30)).slice(0, 7));
+  const flexible = mode === 'flexibles';
+  const q = query && { ...query, nights };
+  const { data, error, retry } = usePrices(q, month);
+  const past = month < now.slice(0, 7);
+  const busy = !!q && !past && !data && !error;
+
+  const price = start && end && daysBetween(start, end) === nights && data && !data.partial ? data.price[start] : undefined;
+
+  const leave = (day: string) => setRange({ start: day, end: addDays(day, nights) });
+  const tap = (day: string) => {
+    if (flexible) return leave(day);
+    if (!start || end || day < start) return setRange({ start: day });
+    setRange({ start, end: day });
+    setNights(Math.max(1, daysBetween(start, day)));
+  };
+  const stay = (n: number) => {
+    setNights(n);
+    if (start) setRange({ start, end: addDays(start, n) });
+  };
+  const jump = (n: number) => setMonth((m) => nextMonth(m, n));
+  const best = data && !data.partial ? cheapestDay(data, month) : undefined;
+  const people = query?.adults === 1 ? 'para 1 persona' : `para ${query?.adults} personas`;
+  const show = (n: number) => money(n, query!.currency, 0);
+  // Se puede apuntar un viaje de hace años, pero no buscar precios para él.
+  const months = [...new Set([...Array.from({ length: flexible ? 18 : 78 }, (_, i) => nextMonth(now.slice(0, 7), i - (flexible ? 0 : 60))), month])].sort();
+
+  return (
+    <Sheet
+      title="Fechas"
+      onClose={onClose}
+      footer={
+        <>
+          <p className="dates-sum" aria-live="polite">
+            {!start ? 'Toca un día para empezar' : !end ? `Sales el ${dayShort(start)}. Toca el día de vuelta` : (
+              <>
+                <b>
+                  {end > start ? `${weekday(start)} ${dayShort(start)} – ${weekday(end).toLowerCase()} ${dayShort(end)}` : `${weekday(start)} ${dayShort(start)}, solo ese día`}
+                </b>
+                {end > start && ` · ${nightsText(daysBetween(start, end))}`}
+                {!!price && ` · desde ${show(price)}`}
+              </>
+            )}
+          </p>
+          {start && (
+            <button type="button" className="btn" onClick={() => (onChange({}), onClose())}>
+              Sin fechas
+            </button>
+          )}
+          <button type="button" className="btn primary" disabled={!start} onClick={() => (onChange({ start, end: end ?? start }), onClose())}>
+            Listo
+          </button>
+        </>
+      }
+    >
+      <Seg<Mode>
+        label="Tipo de fechas"
+        value={mode}
+        options={[{ id: 'flexibles', label: 'Fechas flexibles' }, { id: 'exactas', label: 'Fechas exactas' }]}
+        onChange={(m) => {
+          setMode(m);
+          if (m === 'flexibles') {
+            if (start && start >= now) setRange({ start, end: addDays(start, nights) });
+            else setRange({});
+            if (past) setMonth(now.slice(0, 7));
+          }
+        }}
+      />
+      {flexible ? (
+        <div className="stepper">
+          <span>¿Cuántas noches?</span>
+          <button type="button" className="icon-btn" aria-label="Una noche menos" disabled={nights < 2} onClick={() => stay(nights - 1)}>
+            <Minus size={18} />
+          </button>
+          <b aria-live="polite">{nightsText(nights)}</b>
+          <button type="button" className="icon-btn" aria-label="Una noche más" disabled={nights > 59} onClick={() => stay(nights + 1)}>
+            <Plus size={18} />
+          </button>
+        </div>
+      ) : (
+        <p className="muted small" style={{ margin: '12px 0 4px' }}>Toca el día de ida y luego el de vuelta.</p>
+      )}
+
+      <div className="cal-head">
+        <button type="button" className="icon-btn" aria-label="Mes anterior" disabled={month <= months[0]!} onClick={() => jump(-1)}>
+          <ChevronLeft size={20} />
+        </button>
+        <select aria-label="Mes" value={month} onChange={(e) => setMonth(e.target.value)}>
+          {months.map((m) => (
+            <option key={m} value={m}>
+              {cap(monthName(m))}
+            </option>
+          ))}
+        </select>
+        <button type="button" className="icon-btn" aria-label="Mes siguiente" disabled={month >= months[months.length - 1]!} onClick={() => jump(1)}>
+          <ChevronRight size={20} />
+        </button>
+      </div>
+      <Grid month={month} now={now} start={start} end={end} grade={data?.grade} all={!flexible} onTap={tap} />
+
+      {data && (
+        <p className="cal-key">
+          <span className="g0">€</span> barato <span className="g2">€€</span> normal <span className="g4">€€€</span> caro
+        </p>
+      )}
+      <p className="muted small cal-note" aria-live="polite">
+        {!q
+          ? (missing ?? 'Elige antes el destino y te digo qué días sale más barato.')
+          : past
+            ? 'De los meses pasados no hay precios.'
+            : busy
+              ? 'Mirando precios de cada día…'
+              : error
+                ? `${error}. Puedes elegir las fechas igual.`
+                : `El color es el precio de salir ese día y estar ${nightsText(nights)}, contando ${COVERS[data!.covers]}.${data!.partial ? ' Termino de mirar el resto…' : ''}`}
+        {error && (
+          <>
+            {' '}
+            <button type="button" className="link" onClick={retry}>
+              Probar otra vez
+            </button>
+          </>
+        )}
+      </p>
+      {flexible && best && (
+        <button type="button" className="btn best" onClick={() => leave(best)}>
+          Elegir lo más barato de {monthName(month, false)}: {weekday(best).toLowerCase()} {+best.slice(8)}, desde {show(data!.price[best]!)}
+        </button>
+      )}
+      {data && !data.partial && <Weeks nights={nights} people={people} data={data} start={start} show={show} onPick={(day) => {
+        leave(day);
+        if (!day.startsWith(month)) setMonth(day.slice(0, 7));
+      }} />}
+    </Sheet>
+  );
+}
+
+function Grid({ month, now, start, end, grade, all, onTap }: Range & { month: string; now: string; grade?: Record<string, Grade>; all: boolean; onTap: (day: string) => void }) {
+  const days = eachDay(`${month}-01`, addDays(`${nextMonth(month)}-01`, -1));
+  const lead = (new Date(`${days[0]}T00:00:00Z`).getUTCDay() + 6) % 7;
+  return (
+    <div className="cal" role="group" aria-label={cap(monthName(month))}>
+      {['L', 'M', 'X', 'J', 'V', 'S', 'D'].map((d) => (
+        <span key={d} className="cal-dow" aria-hidden>
+          {d}
+        </span>
+      ))}
+      {days.map((d, i) => {
+        const g = grade?.[d];
+        const edge = d === start ? 'salida' : d === end ? 'vuelta' : '';
+        const inside = !!start && !!end && d > start && d < end;
+        return (
+          <button
+            key={d}
+            type="button"
+            className={['cal-day', g !== undefined && `g${g}`, edge && 'edge', inside && 'in', d === now && 'now'].filter(Boolean).join(' ')}
+            style={i ? undefined : { gridColumnStart: lead + 1 }}
+            disabled={!all && d < now}
+            aria-pressed={!!edge || inside}
+            aria-label={[dayLong(d), edge, g !== undefined && WORD[g]].filter(Boolean).join(', ')}
+            onClick={() => onTap(d)}
+          >
+            {+d.slice(8)}
+            <small aria-hidden>{g === undefined ? '' : MARK[g]}</small>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function Weeks({ data: { weeks, covers, source }, nights, people, start, show, onPick }: { data: MonthPrices; nights: number; people: string; start?: string; show: (n: number) => string; onPick: (day: string) => void }) {
+  const known = weeks.filter((w) => w.mean).sort((a, b) => a.mean! - b.mean!);
+  if (known.length < 2) return null;
+  const [low, high] = [known[0]!, known[known.length - 1]!];
+  const differ = high.mean! > low.mean! * 1.05;
+  return (
+    <section className="cal-weeks" aria-label="Semanas">
+      <h3>Por semanas</h3>
+      <div className="rows cards">
+        {weeks.filter((w) => w.mean).map((w) => {
+          const day = w.day ?? w.from;
+          const tag = !differ ? '' : w === low ? 'La más barata' : w === high ? 'La más cara' : '';
+          const each = w.day ? 'De media' : 'La semana';
+          return (
+            <button key={w.from} type="button" className="row week" aria-pressed={!!start && start >= w.from && start <= w.to} onClick={() => onPick(day)}>
+              <span className="what">
+                <b>
+                  {dayShort(w.from)} – {dayShort(w.to)}
+                </b>
+                <small>{w.day ? `Mejor el ${weekday(day).toLowerCase()} ${+day.slice(8)}: ${show(w.price!)}` : 'Cualquier día'}</small>
+              </span>
+              <span className="price-tag">
+                <b>{show(w.mean!)}</b>
+                <small className={!tag ? undefined : w === low ? 'cheap' : 'dear'}>{tag || each}</small>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <p className="muted small" style={{ marginTop: 10 }}>
+        {covers === 'dormir' ? 'Precio' : 'Precio medio de salir esa semana'} {people}, {nightsText(nights)}, contando {COVERS[covers]}. Precios orientativos de {source}: el definitivo sale al buscar tu viaje.
+      </p>
+    </section>
+  );
+}

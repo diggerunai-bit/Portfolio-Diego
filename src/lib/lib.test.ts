@@ -10,11 +10,12 @@ import { arrange, arrivals, blend, bounds, flightItems, freeHours, hikeDays, hik
 import { wikiToMarkdown, yearBefore } from './api';
 import { readZip } from './backup';
 import { DEFAULT_SHARES, KINDS, LEVELS, missingNights, money, nightGaps, nightlyCap, normalizeShares, parseNumber, summarize } from './budget';
-import { addDays, countdown, eachDay, phase, rangeLabel } from './dates';
+import { addDays, countdown, daysBetween, eachDay, phase, rangeLabel, today } from './dates';
 import { toICS } from './ics';
 import { activityLinks, flightLinks, foodLinks, landLinks, outdoorLinks, stayLinks, transportLinks, type Query } from './links';
 import { climb, effort, hikeText, isWild, pickHikes, sample, trace } from './outdoors';
 import { airlineName } from './airlines';
+import { gradeOf, monthPrices, nextMonth, weeksOf } from './calendar';
 import { amount, cheapest, findFlights, findStays, rankFlights, rankStays, readLastminute, readReply, readStays, varied, type StayMemo } from './prices';
 import { findVideos, readVideos, testYoutube } from './videos';
 import { cleanTitle, confirmTours, findTours, fits, pickTours, readDates, shortlist, sureOnly, themeOf, tourCost, tourLink, type TourDay } from './tours';
@@ -736,5 +737,79 @@ describe('vídeos', () => {
     const links = activityLinks({ to: 'San Sebastián, País Vasco', adults: 2, currency: 'EUR', level: 'barato' } as Query);
     expect(links[0]!.url).toBe('https://www.youtube.com/results?search_query=qu%C3%A9%20ver%20en%20San%20Sebasti%C3%A1n&sp=CAM%253D');
     expect(links[1]!.url).toBe('https://www.tiktok.com/search?q=qu%C3%A9%20hacer%20en%20San%20Sebasti%C3%A1n');
+  });
+});
+
+describe('calendario con precios', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const month = nextMonth(today().slice(0, 7), 3);
+  const base = { name: 'Roma', lat: 41.89, lon: 12.48, origin: 'MAD', airport: 'FCO', adults: 2, level: 'medio' as const, currency: 'EUR', nights: 4 };
+  type Args = Record<string, string & number>;
+  const serve = (reply: (name: string, a: Args) => unknown) => {
+    const asked: { name: string; a: Args }[] = [];
+    vi.stubGlobal('fetch', async (_: string, init: RequestInit) => {
+      const { name, arguments: a } = JSON.parse(init.body as string).params;
+      asked.push({ name, a });
+      const s = reply(name, a);
+      return s === undefined ? new Response('', { status: 500 }) : new Response(JSON.stringify({ result: { structuredContent: s } }));
+    });
+    return asked;
+  };
+  it('semanas enteras de lunes a domingo, sin las pasadas', () => {
+    expect(weeksOf('2027-04', '2026-12-29').map((w) => `${w.from} ${w.to}`)).toEqual(['2027-03-29 2027-04-04', '2027-04-05 2027-04-11', '2027-04-12 2027-04-18', '2027-04-19 2027-04-25', '2027-04-26 2027-05-02']);
+    expect(weeksOf('2027-04', '2027-04-14').map((w) => w.from)).toEqual(['2027-04-14', '2027-04-19', '2027-04-26']);
+    expect([nextMonth('2026-12'), nextMonth('2027-01', -1), nextMonth('2027-11', 3)]).toEqual(['2027-01', '2026-12', '2028-02']);
+  });
+
+  it('reparte los días de baratos a caros, y si apenas cambian son todos normales', () => {
+    const p = Object.fromEntries([10, 20, 30, 40, 50, 60, 70, 80, 90, 100].map((n, i) => [`d${i}`, n]));
+    expect(Object.values(gradeOf(p)).join('')).toBe('0011223344');
+    expect(Object.values(gradeOf({ a: 100, b: 102, c: 104 }))).toEqual([2, 2, 2]);
+    // Un 12 % más no es caro, aunque sea lo más caro del mes.
+    expect(Object.values(gradeOf({ a: 100, b: 101, c: 103, d: 106, e: 112 }))).toEqual([0, 1, 1, 1, 2]);
+    expect(gradeOf({})).toEqual({});
+  });
+
+  it('suma el vuelo de cada día y el alojamiento de cada semana, en el sitio del país correcto', async () => {
+    const parts: number[] = [];
+    const asked = serve((name, a) => {
+      if (name === 'resolve_destination_id') return { success: false, suggestions: [{ id: '9', name: 'Roma', country_code: 'AU' }, { id: '7', name: 'Roma', country_code: 'IT' }] };
+      if (name === 'search_only_hotel') return { products_summary: [{ price_total: 40, currency: 'EUR', distance_km: 25 }, { price_total: 200 + +(a.date_from as string).slice(8), currency: 'EUR', distance_km: 2 }] };
+      const day = (a.departureDate as string).split('/').reverse().join('-');
+      const trip = (d: string, price: number, n = 4) => ({ price, outbound: { departureTime: `${d}T08:00:00` }, inbound: { departureTime: `${addDays(d, n)}T20:00:00` } });
+      const last = (a.departureDateTo as string).split('/').reverse().join('-');
+      // Un día suelto es una segunda pregunta por los que no cabían entre los quince.
+      if (day === last) return { itineraries: [trip(day, 400)] };
+      // El segundo vuelve otro día: no vale. El resto rellena hasta quince con la misma salida.
+      return { itineraries: [trip(day, 100 + +day.slice(8)), trip(day, 5, 5), ...Array.from({ length: 13 }, () => trip(addDays(day, 7), 300))] };
+    });
+    const r = await monthPrices(base, month, (p) => parts.push(Object.keys(p.price).length));
+    expect([r.covers, r.source]).toEqual(['todo', 'Kiwi.com y lastminute.com']);
+    // Primero lo que ya se sabe; al final, todos los días.
+    expect(parts[0]).toBe(14);
+    expect(Object.keys(r.price)).toHaveLength(daysBetween(r.weeks[0]!.from, r.weeks[r.weeks.length - 1]!.to) + 1);
+    const n = asked.length;
+    await monthPrices(base, month);
+    expect(asked).toHaveLength(n);
+    const first = r.weeks[0]!;
+    expect(first.mean).toBeCloseTo(eachDay(first.from, first.to).reduce((n, d) => n + r.price[d]!, 0) / 7);
+    const thursday = addDays(first.to, -3);
+    expect(first.price).toBe(Math.min(...eachDay(first.from, first.to).flatMap((d) => (r.price[d] ? [r.price[d]!] : []))));
+    expect(asked.filter((x) => x.name === 'search_only_hotel').map((x) => x.a.date_from as string)).toContain(thursday);
+    expect(asked.find((x) => x.name === 'search_only_hotel')!.a.destination).toBe('7');
+    const fly = asked.find((x) => x.name === 'search-flight')!.a;
+    expect((+(fly.fly_days as string) + 4) % 7).toBe(+(fly.ret_fly_days as string));
+  });
+
+  it('por tierra o cerca de casa solo cuenta el alojamiento, y sin nada avisa', async () => {
+    const asked = serve((name, a) => (name === 'resolve_destination_id' ? { success: true, id: '7', name: 'Roma', country_code: 'IT' } : name === 'search_only_hotel' ? { products_summary: [{ price_total: +(a.date_from as string).slice(8) + 100, currency: 'EUR' }] } : undefined));
+    const r = await monthPrices({ ...base, by: 'tren' }, month);
+    expect([r.covers, r.source, r.weeks[0]!.day]).toEqual(['dormir', 'lastminute.com', undefined]);
+    expect(asked.some((x) => x.name === 'search-flight')).toBe(false);
+    serve(() => undefined);
+    await expect(monthPrices({ ...base, nights: 9 }, month)).rejects.toThrow(/error|responde/);
+    // Un fallo no se recuerda.
+    serve((name, a) => (name === 'search-flight' ? { itineraries: [{ price: 50, outbound: { departureTime: `${(a.departureDate as string).split('/').reverse().join('-')}T08:00` }, inbound: { departureTime: `${addDays((a.departureDate as string).split('/').reverse().join('-'), 9)}T08:00` } }] } : undefined));
+    expect((await monthPrices({ ...base, nights: 9 }, month)).covers).toBe('vuelo');
   });
 });
