@@ -1,0 +1,120 @@
+import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import { useEffect, useState } from 'react';
+import type { BlobRow, Chat, Check, Doc, Expense, Item, Journal, Media, Note, Settings, Trip } from './types';
+
+interface Schema extends DBSchema {
+  trips: { key: string; value: Trip };
+  items: { key: string; value: Item; indexes: { tripId: string } };
+  expenses: { key: string; value: Expense; indexes: { tripId: string } };
+  media: { key: string; value: Media; indexes: { tripId: string } };
+  journal: { key: string; value: Journal; indexes: { tripId: string } };
+  docs: { key: string; value: Doc; indexes: { tripId: string } };
+  checks: { key: string; value: Check; indexes: { tripId: string } };
+  notes: { key: string; value: Note; indexes: { tripId: string } };
+  chats: { key: string; value: Chat };
+  blobs: { key: string; value: BlobRow };
+  settings: { key: string; value: Settings };
+}
+
+export type Rows = {
+  trips: Trip;
+  items: Item;
+  expenses: Expense;
+  media: Media;
+  journal: Journal;
+  docs: Doc;
+  checks: Check;
+  notes: Note;
+  chats: Chat;
+  blobs: BlobRow;
+  settings: Settings;
+};
+export type Store = keyof Rows;
+export type TripStore = 'items' | 'expenses' | 'media' | 'journal' | 'docs' | 'checks' | 'notes';
+export const TRIP_STORES: TripStore[] = ['items', 'expenses', 'media', 'journal', 'docs', 'checks', 'notes'];
+
+let handle: Promise<IDBPDatabase<Schema>> | undefined;
+export const db = () =>
+  (handle ??= openDB<Schema>('bitacora', 1, {
+    upgrade(d) {
+      d.createObjectStore('trips', { keyPath: 'id' });
+      for (const s of TRIP_STORES) d.createObjectStore(s, { keyPath: 'id' }).createIndex('tripId', 'tripId');
+      d.createObjectStore('chats', { keyPath: 'id' });
+      d.createObjectStore('blobs', { keyPath: 'id' });
+      d.createObjectStore('settings', { keyPath: 'id' });
+    },
+  }));
+
+export const uid = () => crypto.randomUUID();
+
+const bus = new EventTarget();
+export const emit = (store: Store) => bus.dispatchEvent(new Event(store));
+
+export async function put<S extends Store>(store: S, row: Rows[S]) {
+  await (await db()).put(store, row as never);
+  emit(store);
+}
+export async function putAll<S extends Store>(store: S, rows: Rows[S][]) {
+  if (!rows.length) return;
+  const tx = (await db()).transaction(store, 'readwrite');
+  for (const r of rows) void tx.store.put(r as never);
+  await tx.done;
+  emit(store);
+}
+export async function del(store: Store, ...ids: string[]) {
+  const tx = (await db()).transaction(store, 'readwrite');
+  for (const id of ids) void tx.store.delete(id);
+  await tx.done;
+  emit(store);
+}
+export const get = async <S extends Store>(store: S, id: string) =>
+  (await (await db()).get(store, id)) as Rows[S] | undefined;
+export const all = async <S extends Store>(store: S) => (await (await db()).getAll(store)) as unknown as Rows[S][];
+export const ofTrip = async <S extends TripStore>(store: S, tripId: string) =>
+  (await (await db()).getAllFromIndex(store, 'tripId' as never, tripId as never)) as unknown as Rows[S][];
+
+/** Consulta que se repite sola cuando cambia alguno de los almacenes indicados. */
+export function useLive<T>(query: () => Promise<T>, stores: Store[], deps: unknown[]): T | undefined {
+  const [value, set] = useState<T>();
+  useEffect(() => {
+    let alive = true;
+    let turn = 0;
+    const run = () => {
+      const mine = ++turn;
+      void query().then((v) => {
+        if (alive && mine === turn) set(() => v);
+      });
+    };
+    run();
+    for (const s of stores) bus.addEventListener(s, run);
+    return () => {
+      alive = false;
+      for (const s of stores) bus.removeEventListener(s, run);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+  return value;
+}
+
+export async function deleteTrip(id: string) {
+  const trip = await get('trips', id);
+  const blobs = [...(await ofTrip('media', id)), ...(await ofTrip('docs', id))].map((r) => r.id);
+  if (trip?.cover) blobs.push(trip.cover);
+  for (const s of TRIP_STORES) await del(s, ...(await ofTrip(s, id)).map((r) => r.id));
+  await del('chats', ...(await all('chats')).filter((c) => c.tripId === id).map((c) => c.id));
+  await del('blobs', ...blobs);
+  await del('trips', id);
+}
+
+export const DEFAULTS: Settings = {
+  id: 'app',
+  ready: false,
+  style: 'portada',
+  theme: 'auto',
+  currency: 'EUR',
+  model: 'claude-opus-5-6',
+};
+export const getSettings = async (): Promise<Settings> => ({ ...DEFAULTS, ...(await get('settings', 'app')) });
+export const saveSettings = async (patch: Partial<Settings>) =>
+  put('settings', { ...(await getSettings()), ...patch, id: 'app' });
+export const useSettings = () => useLive(getSettings, ['settings'], []);

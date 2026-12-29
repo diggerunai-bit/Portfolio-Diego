@@ -1,0 +1,167 @@
+export type Kind = 'vuelo' | 'alojamiento' | 'transporte' | 'actividad' | 'comida' | 'otro';
+export type Level = 'mochilero' | 'medio' | 'comodo' | 'lujo';
+export type Style = 'pagina' | 'portada' | 'salidas';
+export type Theme = 'auto' | 'light' | 'dark';
+export type AgentId = 'planificador' | 'vuelos' | 'alojamiento' | 'actividades' | 'presupuesto' | 'local';
+
+export interface Trip {
+  id: string;
+  title: string;
+  emoji: string;
+  destination: string;
+  lat?: number;
+  lon?: number;
+  start?: string;
+  end?: string;
+  currency: string;
+  budget?: number;
+  level: Level;
+  travellers: number;
+  /** Aeropuertos IATA de salida y llegada. */
+  origin?: string;
+  airport?: string;
+  /** Id en el almacén `blobs`. */
+  cover?: string;
+  coverCredit?: string;
+  /** Reparto del presupuesto en % por categoría, si se ha ajustado a mano. */
+  shares?: Record<Kind, number>;
+  demo?: boolean;
+  createdAt: number;
+}
+
+export interface Item {
+  id: string;
+  tripId: string;
+  kind: Kind;
+  title: string;
+  date?: string;
+  endDate?: string;
+  time?: string;
+  endTime?: string;
+  place?: string;
+  lat?: number;
+  lon?: number;
+  price?: number;
+  currency?: string;
+  /** Unidades de la moneda del viaje por cada unidad de `currency`. */
+  rate?: number;
+  status: 'idea' | 'reservado';
+  code?: string;
+  link?: string;
+  notes?: string;
+  from?: string;
+  to?: string;
+  createdAt: number;
+}
+
+export interface Expense {
+  id: string;
+  tripId: string;
+  kind: Kind;
+  title: string;
+  amount: number;
+  currency: string;
+  rate: number;
+  date: string;
+  createdAt: number;
+}
+
+export interface Media {
+  id: string;
+  tripId: string;
+  type: 'foto' | 'video';
+  thumb?: Blob;
+  mime: string;
+  name: string;
+  caption?: string;
+  /** Fecha y hora local en que se tomó: AAAA-MM-DDTHH:mm. */
+  takenAt: string;
+  lat?: number;
+  lon?: number;
+  width?: number;
+  height?: number;
+  duration?: number;
+  size: number;
+  createdAt: number;
+}
+
+export interface Journal {
+  id: string;
+  tripId: string;
+  date: string;
+  text: string;
+}
+
+export interface Doc {
+  id: string;
+  tripId: string;
+  name: string;
+  mime: string;
+  size: number;
+  createdAt: number;
+}
+
+export interface Check {
+  id: string;
+  tripId: string;
+  text: string;
+  group: string;
+  done: boolean;
+  createdAt: number;
+}
+
+export interface Note {
+  id: string;
+  tripId: string;
+  title: string;
+  body: string;
+  updatedAt: number;
+}
+
+export interface BlobRow {
+  id: string;
+  blob: Blob;
+}
+
+export interface Settings {
+  id: 'app';
+  ready: boolean;
+  style: Style;
+  theme: Theme;
+  currency: string;
+  origin?: string;
+  apiKey?: string;
+  model: string;
+}
+
+/** Cambio hecho por un asistente, con lo necesario para deshacerlo. */
+export interface AgentAction {
+  label: string;
+  undo: { store: 'items' | 'expenses' | 'checks' | 'notes'; ids: string[] } | { trip: Trip } | null;
+  undone?: boolean;
+}
+
+export interface ChatTurn {
+  role: 'user' | 'assistant';
+  text: string;
+  searches?: string[];
+  sources?: { url: string; title: string }[];
+  actions?: AgentAction[];
+  attachments?: string[];
+  error?: string;
+}
+
+export interface Chat {
+  id: string;
+  agent: AgentId;
+  tripId?: string;
+  model: string;
+  /** Fijos durante toda la conversación: la API rechaza un historial cuyo principio cambia. */
+  system: string;
+  toolsVersion: number;
+  dropThinking?: boolean;
+  api: unknown[];
+  turns: ChatTurn[];
+  cost: number;
+  updatedAt: number;
+}

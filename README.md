@@ -1,0 +1,47 @@
+# Bitácora
+
+App de viajes para el móvil: plan por días, gastos y presupuesto, fotos y vídeos, mapa, guía del destino, maleta, notas, documentos, buscador de vuelos y alojamiento, y asistentes de IA.
+
+Es una aplicación web instalable (PWA). Funciona en iPhone y Android, sin tienda de aplicaciones, y se abre sin conexión.
+
+## Ponerla en marcha
+
+1. En GitHub, abre **Settings → Pages** y en **Source** elige **GitHub Actions**. Solo hace falta una vez.
+2. En la pestaña **Actions**, abre **Publicar** y pulsa **Run workflow** (o **Re-run jobs** si ya hay una ejecución fallida).
+3. Abre en el móvil la dirección que aparece al terminar.
+4. Instálala. En iPhone, desde Safari: **Compartir → Añadir a pantalla de inicio**. En Android, desde Chrome: menú **⋮ → Instalar aplicación**.
+
+Si la publicación falla con un aviso sobre reglas del entorno `github-pages`, añade la rama en **Settings → Environments → github-pages → Deployment branches**.
+
+## Asistentes de IA
+
+Usan la API de Claude con tu propia clave, que se crea en la [consola de Claude](https://platform.claude.com/settings/keys) y se pega en **Ajustes**. Se paga por uso, aparte de la suscripción a la app de Claude. Conviene fijar un límite de gasto mensual en la consola.
+
+La clave se guarda en el móvil, solo se envía a la API de Anthropic y no se incluye en las copias de seguridad. No la escribas nunca en este repositorio.
+
+## Tus datos
+
+Viajes, fotos, vídeos y documentos se guardan en el propio móvil. No hay servidor ni cuenta. Si se borra la app, se pierden: en **Ajustes → Tus datos** puedes descargar una copia y restaurarla en otro móvil.
+
+Los servicios externos reciben solo lo necesario para responder: el nombre o las coordenadas de un sitio, las monedas que conviertes y, si usas los asistentes, tus mensajes, los adjuntos y los datos del viaje abierto.
+
+## Límites
+
+- No reserva ni paga. Abre cada web con tus fechas, viajeros y tope de precio ya puestos.
+- No muestra precios de vuelos en tiempo real. Los asistentes buscan precios en la web y conviene confirmarlos antes de comprar.
+- No sincroniza entre móviles. Para pasar los datos se usa la copia de seguridad.
+
+## Desarrollo
+
+```bash
+npm install
+npm run dev      # servidor local
+npm test         # pruebas
+npm run build    # compila en dist/
+```
+
+React, TypeScript y Vite. Los datos se guardan en IndexedDB (`src/lib/db.ts`), los asistentes están en `src/lib/agents.ts` y los tres aspectos en `src/styles.css`.
+
+## Fuentes
+
+Mapas y direcciones de [OpenStreetMap](https://www.openstreetmap.org/copyright) (ODbL). Tiempo de [Open-Meteo](https://open-meteo.com/) (CC BY 4.0). Textos y fotos de Wikipedia y Wikivoyage (CC BY-SA). Cambio de moneda de [Exchange Rate API](https://www.exchangerate-api.com) y [Frankfurter](https://frankfurter.dev). Aeropuertos de [OurAirports](https://ourairports.com) (dominio público).
