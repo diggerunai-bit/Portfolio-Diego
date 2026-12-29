@@ -197,19 +197,20 @@ function Totals({ trip, items, expenses }: { trip: Trip; items: Item[]; expenses
   const sum = summarize(trip, items, expenses);
   const of = (k: Kind) => sum.lines.filter((l) => l.kind === k).reduce((n, l) => n + l.spent + l.ideas, 0);
   const rides = items.filter((i) => i.leg || i.hop).reduce((n, i) => n + (i.price ?? 0) * (i.rate ?? 1), 0);
-  // Lo de las actividades solo se suma si llevan precio.
+  // Arriba, la misma cifra que se vio al elegir las fechas. Las actividades van en su línea para que no parezca que ha subido.
   const doing = of('actividad');
-  const fixed = of('vuelo') + of('alojamiento') + rides + doing;
-  if (!fixed) return null;
+  const fixed = of('vuelo') + of('alojamiento') + rides;
+  if (!fixed && !doing) return null;
   const left = trip.budget === undefined ? undefined : trip.budget - sum.spent - sum.ideas;
   const days = Math.max(eachDay(trip.start, trip.end).length, 1);
   const m = (n: number) => money(n, trip.currency, 0);
   return (
     <section className="section card">
       <div className="money-hero" style={{ margin: 0 }}>
-        <span className="muted small">{doing ? 'Llegar, dormir y actividades' : 'Llegar y dormir'}</span>
-        <strong className="num">{m(fixed)}</strong>
+        <span className="muted small">{fixed ? 'Llegar y dormir' : 'Actividades'}</span>
+        <strong className="num">{m(fixed || doing)}</strong>
       </div>
+      {!!fixed && !!doing && <p>Con las actividades del plan, si las haces todas, {m(fixed + doing)}.</p>}
       {left !== undefined && (
         <>
           <div className={`meter${left < 0 ? ' bad' : ''}`}>
@@ -287,6 +288,7 @@ function Going({ trip, s, room }: { trip: Trip; s: Search; /** Lo que queda del 
   // Cada fila enseña la opción elegida de esa forma o, si no se ha elegido, la mejor.
   const ways = arrivals(flight ? [flight] : s.flights, ride ? [ride, ...rides] : rides);
   const same = rides.filter((r) => r.mode === way);
+  const lower = flight && flight === s.flights[0] && trip.level === 'barato' ? s.flights.filter((f) => cost(f) < cost(flight) - 0.5).sort((a, b) => cost(a) - cost(b))[0] : undefined;
   const cheap = trip.level === 'barato';
   const cap = cheap ? undefined : goCap(trip);
   const over = ways.filter((a) => cap && a.cost > cap * 1.02).length;
@@ -309,6 +311,11 @@ function Going({ trip, s, room }: { trip: Trip; s: Search; /** Lo que queda del 
             <WayRow key={a.way} a={a} on={a.way === picked} trip={trip} cap={cap} over={overBy(a.cost, room)} onPick={() => pick(a.flight ? chooseFlight(trip.id, a.flight.id) : chooseRide(trip.id, a.ride!.id))} />
           ))}
         </div>
+      )}
+      {way === 'avion' && flight && lower && (
+        <p className="muted small" style={{ margin: '10px 0' }}>
+          Hay un billete de {money(cost(lower), trip.currency, 0)}, pero con lo que cuesta ir a sus aeropuertos saldría por más. Está en «Cambiar por otra opción».
+        </p>
       )}
       {less && (
         <p className="muted small" style={{ margin: '10px 0' }}>

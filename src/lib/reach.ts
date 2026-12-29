@@ -15,10 +15,12 @@ export type Reach = Map<string, number>;
 
 /** De línea recta a carretera, cuando no se sabe el camino. */
 const ROAD = 1.25;
-/** Hasta aquí es el traslado normal de cualquier aeropuerto. */
-const USUAL = 20;
+/** Hasta aquí no cuesta casi nada ir a un aeropuerto. */
+const BESIDE = 20;
+/** Hasta aquí es un aeropuerto de esa ciudad, como Stansted, Beauvais o Bérgamo: su traslado se paga en cualquier viaje. */
+export const USUAL = 100;
 /** Euros que cuesta, más o menos, ese trayecto en autobús o tren para todos. Es a la alza: los que llevan a aeropuertos son caros. */
-export const hopCost = (km: number, people: number) => (km <= USUAL ? 0 : (4 + km * 0.08) * people);
+export const hopCost = (km: number, people: number) => (km <= BESIDE ? 0 : (4 + km * 0.08) * people);
 export const roadKm = (a: Point, b: Point) => distanceKm(a.lat, a.lon, b.lat, b.lon) * ROAD;
 
 const BRITISH = new Set(['GB', 'IE', 'IM']);

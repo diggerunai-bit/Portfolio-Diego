@@ -91,6 +91,8 @@ export interface Hop {
   km: number;
   /** Estimado para todos, en la moneda del viaje. */
   price: number;
+  /** El de cualquier viaje a esa ciudad: sirve para comparar vuelos, pero no se suma al precio. */
+  usual?: boolean;
 }
 interface Offer {
   id: string;

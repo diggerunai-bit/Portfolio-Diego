@@ -8,7 +8,7 @@ import { findHikes, findNature, hikeText, hikeTitle } from './outdoors';
 import { packingTemplates } from './packing';
 import { rome2rio } from './links';
 import { airportsFor, findCheapest, findFlights, findStays, varied, type StayMemo, type StayQuery } from './prices';
-import { hopCost, roadKm, sides, type Sides } from './reach';
+import { hopCost, roadKm, sides, USUAL, type Sides } from './reach';
 import { findRides, wayScore } from './routes';
 import { videosFor } from './videos';
 import { confirmTours, findTours, pickTours, sureOnly, TIP, tourCost, tourLink, type TourDay, type TourPick } from './tours';
@@ -182,7 +182,7 @@ const drive = (km: number) => Math.round((km / 70) * 60);
 /** Los traslados largos van al plan con su precio: sin ellos, un vuelo barato desde lejos parecería más barato de lo que es. */
 function hopItems(trip: Trip, o: { out: Leg; back?: Leg; hops?: Hop[] }): Item[] {
   const city = trip.destination.split(',')[0]!;
-  return (o.hops ?? []).map((h) => {
+  return (o.hops ?? []).filter((h) => !h.usual).map((h) => {
     const before = h.part === 'sale' || h.part === 'va';
     const l = h.part === 'sale' || h.part === 'llega' ? o.out : (o.back ?? o.out);
     const [date, time] = (before ? l.dep : l.arr).split('T') as [string, string];
@@ -207,6 +207,7 @@ export function hopText(o: { hops?: Hop[] }): string {
   // Si se vuelve por donde se ha ido, con decirlo una vez basta.
   const seen = new Set<string>();
   const parts = (o.hops ?? []).flatMap((h) => {
+    if (h.usual) return [];
     const at = place(h);
     if (seen.has(at)) return [];
     seen.add(at);
@@ -215,7 +216,10 @@ export function hopText(o: { hops?: Hop[] }): string {
   const text = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} y ${parts[parts.length - 1]}` : (parts[0] ?? '');
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
-export const hopsCost = (o: { hops?: Hop[] }) => (o.hops ?? []).reduce((n, h) => n + h.price, 0);
+/** Lo que se paga de más por no usar los aeropuertos de siempre. Se suma al precio. */
+export const hopsCost = (o: { hops?: Hop[] }) => (o.hops ?? []).reduce((n, h) => n + (h.usual ? 0 : h.price), 0);
+/** Los traslados de cualquier viaje. No se suman, pero entre dos vuelos deciden cuál sale mejor de verdad. */
+const usualCost = (o: { hops?: Hop[] }) => (o.hops ?? []).reduce((n, h) => n + (h.usual ? h.price : 0), 0);
 /** Aviso cuando se llega lejos del destino: ese tramo no está en el precio ni en el tiempo. */
 export const leftText = (trip: Trip, l: Leg) => ((l.left ?? 0) > 15 ? `Te deja a ${l.left} km de ${trip.destination.split(',')[0]}: falta ese último tramo` : '');
 const RIDE: Record<Ride['mode'], string> = { tren: 'Tren', bus: 'Autobús', coche: 'Coche' };
@@ -540,7 +544,7 @@ export function pickArrival(trip: Pick<Trip, 'by' | 'level' | 'travellers' | 'en
   const legs = trip.end && trip.end !== trip.start ? 2 : 1;
   const score = (a: Arrival) => {
     const o = (a.flight ?? a.ride)!;
-    return wayScore({ cost: a.cost, minutes: a.minutes, legs, plane: a.way === 'avion', left: o.hops ? undefined : o.out.left }, trip.level, trip.travellers, fx, cap);
+    return wayScore({ cost: a.cost + usualCost(o), minutes: a.minutes, legs, plane: a.way === 'avion', left: o.hops ? undefined : o.out.left }, trip.level, trip.travellers, fx, trip.level === 'barato' ? undefined : cap);
   };
   const open = list.filter((a) => a.way !== 'coche');
   return (open.length ? open : [...list]).sort((a, b) => score(a) - score(b))[0];
@@ -572,7 +576,8 @@ async function flightHops(trip: Trip, f: Flight, home: string, { home: near, the
     if (!price) return [];
     const [place, port] = [part === 'sale' || part === 'vuelve' ? home : city, AIRPORT + (a?.name ?? code)];
     const [from, to] = part === 'sale' || part === 'va' ? [place, port] : [port, place];
-    return [{ part, from, to, km: Math.round(away), price }];
+    const usual = part === 'sale' || part === 'vuelve' ? code === trip.origin : away <= USUAL;
+    return [{ part, from, to, km: Math.round(away), price, ...(usual ? { usual } : {}) }];
   };
   const { out, back } = f;
   return (await Promise.all([
@@ -580,12 +585,25 @@ async function flightHops(trip: Trip, f: Flight, home: string, { home: near, the
     ...(back ? [one('va', back.from, there.get(back.from)), one('vuelve', back.to, near.get(back.to))] : []),
   ])).flat();
 }
-/** Con lo más barato posible, también se paga por llegar desde una estación que queda lejos. */
+/** Entre dos formas de ir cuenta lo que cuesta llegar desde una estación que queda lejos. */
 function rideHops(trip: Trip, r: Ride, fx: number): Hop[] {
   const [city, km] = [trip.destination.split(',')[0]!, (r.out.left ?? 0) * 1.25];
   const price = Math.round(hopCost(km, trip.travellers) * fx);
   if (!price) return [];
-  return [{ part: 'llega', from: r.out.to, to: city, km: Math.round(km), price }, ...(r.back ? [{ part: 'va' as const, from: city, to: r.back.from, km: Math.round(km), price }] : [])];
+  return [{ part: 'llega', from: r.out.to, to: city, km: Math.round(km), price, usual: true }, ...(r.back ? [{ part: 'va' as const, from: city, to: r.back.from, km: Math.round(km), price, usual: true }] : [])];
+}
+
+/** Apunta a cuánto deja del destino, si es lejos de verdad y ese tramo no va ya en el plan. */
+async function afar(trip: Trip, f: Flight): Promise<Flight> {
+  const a = await airport(f.out.to);
+  const km = a ? distanceKm(a.lat, a.lon, trip.lat!, trip.lon!) : 0;
+  return km > 40 && !f.hops?.some((h) => h.part === 'llega' && !h.usual) ? { ...f, out: { ...f.out, left: Math.round(km) } } : f;
+}
+/** Las que se enseñan. Si hay un billete más barato que el elegido, está entre ellas. */
+export function shown(flights: Flight[]): Flight[] {
+  const some = varied(flights, 6);
+  const least = flights.reduce<Flight | undefined>((a, f) => (a && cost(a) <= cost(f) ? a : f), undefined);
+  return least && !some.includes(least) ? [...some.slice(0, 5), least] : some;
 }
 
 /** Busca cómo llegar y elige, sin tocar el plan. */
@@ -606,20 +624,13 @@ async function lookWays(trip: Trip): Promise<Ways> {
     if (cheap) {
       const both = await sides(from, { lat: trip.lat!, lon: trip.lon! }, trip.origin, trip.airport);
       const list = await findCheapest(q, both);
-      const full = await Promise.all(list.map(async (f) => ({ ...f, hops: await flightHops(trip, f, from.name, both, euros) })));
+      const full = await Promise.all(list.map(async (f) => afar(trip, { ...f, hops: await flightHops(trip, f, from.name, both, euros) })));
       // A igual precio, el que tarde menos.
-      const real = (f: Flight) => cost(f) + hopsCost(f) + total(f) * 1e-4;
+      const real = (f: Flight) => cost(f) + hopsCost(f) + usualCost(f) + total(f) * 1e-4;
       return full.sort((a, b) => real(a) - real(b));
     }
     const list = await findFlights({ ...q, from: trip.origin, to: await airportsFor(trip.airport, trip.lat!, trip.lon!), level: trip.level, cap });
-    return Promise.all(
-      list.map(async (f) => {
-        // Los traslados normales de aeropuerto ya se cuentan; aquí solo los que quedan lejos de verdad.
-        const a = await airport(f.out.to);
-        const km = a ? distanceKm(a.lat, a.lon, trip.lat!, trip.lon!) : 0;
-        return km > 40 ? { ...f, out: { ...f.out, left: Math.round(km) } } : f;
-      }),
-    );
+    return Promise.all(list.map((f) => afar(trip, f)));
   };
   const byLand = trip.by && trip.by !== 'avion';
   const riding = async (): Promise<Ride[]> => {
@@ -646,14 +657,14 @@ async function goStep(trip: Trip, seen?: Promise<Ways>): Promise<Going> {
   if (why) return none(why.state, why.text);
   if (!best) {
     await replace(trip, GOING, []);
-    if (over) return { step: { state: 'falta', text: tooDear(trip, 'para ir y volver', over.cost, (await room(trip, 'todo'))!) }, flights: varied(flights, 6), rides };
+    if (over) return { step: { state: 'falta', text: tooDear(trip, 'para ir y volver', over.cost, (await room(trip, 'todo'))!) }, flights: shown(flights), rides };
     return none('falta', 'No encuentro cómo llegar en esas fechas');
   }
   await replace(trip, GOING, best.flight ? flightItems(trip, best.flight) : rideItems(trip, best.ride!));
   const text = best.flight ? flightText(trip, best.flight) : rideText(trip, best.ride!);
   const asked = trip.by && trip.by !== best.way && arrivals(flights, rides).find((a) => a.way === trip.by);
   const missed = !trip.by || trip.by === best.way ? '' : asked ? `En ${WAY_NAME[trip.by]} serían ${money(asked.cost, trip.currency, 0)} y se pasa de tu tope. ` : `No hay ${NAMES[trip.by]} para ese trayecto. `;
-  return { step: { state: missed ? 'falta' : 'hecho', text: missed + text }, flights: varied(flights, 6), rides, way: best.way };
+  return { step: { state: missed ? 'falta' : 'hecho', text: missed + text }, flights: trip.level === 'barato' ? shown(flights) : varied(flights, 6), rides, way: best.way };
 }
 const WAY_NAME: Record<Way, string> = { avion: 'avión', tren: 'tren', bus: 'autobús', coche: 'coche' };
 const NAMES: Record<Way, string> = { avion: 'vuelos', tren: 'trenes', bus: 'autobuses', coche: 'carretera' };
@@ -794,7 +805,7 @@ export function quoteTrip(trip: Trip): Promise<Quote> {
     const left = await room(trip, 'todo');
     return {
       way: best?.way, go: best && best.cost - hopsCost(o!), stay, total, hops: hops || undefined, over: within(total, left) ? undefined : total - left!,
-      note: [o && hopText(o), bed?.extra && `Duermes a ${Math.round(bed.km)} km de ${trip.destination.split(',')[0]}`].filter(Boolean).join('. ') || undefined,
+      note: [o && hopText(o), o && trip.level === 'barato' && leftText(trip, o.out), bed?.extra && `Duermes a ${Math.round(bed.km)} km de ${trip.destination.split(',')[0]}`].filter(Boolean).join('. ') || undefined,
     };
   };
   const got = price();

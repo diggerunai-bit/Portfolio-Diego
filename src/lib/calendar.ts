@@ -3,7 +3,7 @@ import { NetError, rate } from './api';
 import { priceKey, startPoint, stayQuery } from './autoplan';
 import { addDays, daysBetween, eachDay, today } from './dates';
 import { airportsFor, callTool, dmy, findStays, KIWI, type StayMemo } from './prices';
-import { hopCost, sides } from './reach';
+import { hopCost, sides, USUAL } from './reach';
 import type { Trip } from './types';
 
 /*
@@ -86,9 +86,14 @@ async function flightDays({ trip: t, nights }: DateQuery, from: string, to: stri
   const both = t.level === 'barato' ? await sides((await startPoint(t))!, { lat: t.lat!, lon: t.lon! }, t.origin!, t.airport!) : undefined;
   const fly = both ? [...both.there.keys()].join() : (await airportsFor(t.airport!, t.lat!, t.lon!)).filter((c) => c !== t.origin).join();
   const wide = both && both.home.size > 1 ? [...both.home.keys()].join() : undefined;
-  /** Lo que cuesta ir por carretera a esos aeropuertos. */
-  const roads = (i: Fare) =>
-    both ? [both.home.get(i.outbound.from), both.there.get(i.outbound.to), both.there.get(i.inbound!.from), both.home.get(i.inbound!.to)].reduce<number>((n, km) => n + hopCost(km ?? 0, t.travellers), 0) : 0;
+  /** Lo que cuesta ir por carretera a esos aeropuertos: todo, para elegir como al preparar el viaje, y lo que se suma al precio. */
+  const roads = (i: Fare) => {
+    const hop = (km: number | undefined, usual: boolean): [number, number] => [hopCost(km ?? 0, t.travellers), usual ? 0 : hopCost(km ?? 0, t.travellers)];
+    const [home, there] = [(c: string) => hop(both!.home.get(c), c === t.origin), (c: string) => hop(both!.there.get(c), (both!.there.get(c) ?? 0) <= USUAL)];
+    const all = both ? [home(i.outbound.from), there(i.outbound.to), there(i.inbound!.from), home(i.inbound!.to)] : [];
+    return { all: all.reduce((n, [x]) => n + x, 0), extra: all.reduce((n, [, x]) => n + x, 0) };
+  };
+  const best: Record<string, number> = {};
   const price: Record<string, number> = {};
   const ask = async (a: string, b: string, weekday: number, from = t.origin) => {
     const s = (await callTool(KIWI, 'Kiwi.com', 'search-flight', {
@@ -100,7 +105,10 @@ async function flightDays({ trip: t, nights }: DateQuery, from: string, to: stri
     for (const i of list) {
       const day = i.outbound.departureTime.slice(0, 10);
       if (!i.inbound || !(i.price > 0) || daysBetween(day, i.inbound.departureTime.slice(0, 10)) !== nights) continue;
-      price[day] = Math.min(price[day] ?? Infinity, (i.price + roads(i)) * fx);
+      const { all, extra } = roads(i);
+      if (i.price + all >= (best[day] ?? Infinity)) continue;
+      best[day] = i.price + all;
+      price[day] = (i.price + extra) * fx;
     }
     return list.length;
   };

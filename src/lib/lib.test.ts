@@ -6,7 +6,7 @@ import { better, costOf, DIFFICULTIES, MODELS, ROUTES, sortQuestion } from './mo
 import airportsJson from '../data/airports.json';
 
 import { rank, type Airport } from './airports';
-import { arrange, arrivals, blend, bounds, flightItems, freeHours, hikeDays, hikeItem, hopText, leftText, pickArrival, priceKey, readWishes, rideItems, roomFor, searchKey, stayCap, stayQuery, tourDays, tourItem, within } from './autoplan';
+import { arrange, arrivals, blend, bounds, flightItems, freeHours, hikeDays, hikeItem, hopText, leftText, pickArrival, priceKey, readWishes, rideItems, roomFor, searchKey, shown, stayCap, stayQuery, tourDays, tourItem, within } from './autoplan';
 import { wikiToMarkdown, yearBefore } from './api';
 import { readZip } from './backup';
 import { DEFAULT_SHARES, KINDS, LEVELS, missingNights, money, nightGaps, nightlyCap, normalizeShares, parseNumber, summarize } from './budget';
@@ -563,6 +563,17 @@ describe('lo más barato posible', () => {
     expect(items.find((i) => i.hop)!.kind).toBe('transporte');
     // Se cuenta desde que se llega a Roma, no desde que se aterriza, y hasta que hay que salir de allí.
     expect(bounds(roma, items)).toMatchObject({ from: { time: '13:11', land: true }, to: { time: '13:09', land: true } });
+  });
+  it('el traslado normal a la ciudad decide entre dos vuelos, pero no engorda el precio', () => {
+    const near = { ...fly('ryanair', 87), hops: [{ ...hop('llega', 'aeropuerto de Beauvais', 'París', 86, 11), usual: true }] };
+    expect(arrivals([near], [])[0]!.cost).toBe(87);
+    expect([hopText(near), flightItems(roma, near).filter((i) => i.hop)]).toEqual(['', []]);
+    // El tope se mira con el precio que se enseña.
+    expect(pickArrival(roma, arrivals([near], []), 1, 87)?.cost).toBe(87);
+    expect(pickArrival(roma, arrivals([near], [ride('bus', 92, { minutes: 700 })]), 1)?.way).toBe('bus');
+    // El billete más barato siempre está a mano, aunque no compense.
+    const many = [...'abcdefgh'].map((x, i) => ({ ...fly(x, 90 + i), out: leg({ airlines: x }) }));
+    expect(shown([...many, fly('mínimo', 40)]).map((f) => f.id)).toEqual(['a', 'b', 'c', 'd', 'e', 'mínimo']);
   });
   it('dormir junto a un aeropuerto lejano solo compensa si ahorra más de lo que cuesta ir y venir', () => {
     const q = { lat: 45.46, lon: 9.19, nights: 4, adults: 1, gate: { code: 'BGY', name: 'Milan Bergamo', lat: 45.67, lon: 9.7 } };
