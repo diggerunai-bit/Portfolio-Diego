@@ -375,7 +375,8 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 .trip-tabs a { flex: none; min-height: 46px; display: flex; align-items: center; gap: 7px; padding: 0 10px; font-size: 15px; font-weight: 500; color: var(--ink-2); text-decoration: none; border-bottom: 2px solid transparent; }
 .trip-tabs a[aria-current] { color: var(--ink); border-color: var(--ink); font-weight: 600; }
 [data-style='salidas'] .trip-tabs a[aria-current] { color: var(--accent); border-color: var(--accent); }
-.tab-body { padding: 18px 20px 32px; min-height: 50vh; }
+/* Con esta altura las pestañas pueden quedarse arriba aunque el apartado sea corto o aún esté cargando. */
+.tab-body { padding: 18px 20px 32px; min-height: calc(100dvh - 120px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
 
 .ask { position: fixed; z-index: 15; right: max(16px, calc(50vw - 324px)); bottom: calc(78px + env(safe-area-inset-bottom)); width: 52px; height: 52px; border-radius: 99px; background: var(--ink); color: var(--bg); display: grid; place-items: center; box-shadow: var(--shadow); }
 [data-style='salidas'] .ask { background: var(--accent); color: var(--on-accent); border-radius: var(--r-lg); }

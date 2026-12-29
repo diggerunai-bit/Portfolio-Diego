@@ -82,6 +82,8 @@ export function TripScreen({ id, tab: raw }: { id: string; tab?: string }) {
 function TabBar({ id, tab }: { id: string; tab: Tab }) {
   const ref = useRef<HTMLElement>(null);
   const first = useRef(true);
+  // Se mira antes de cambiar: el apartado nuevo llega vacío, la página se encoge un instante y la posición ya no es la buena.
+  const before = scrollY;
   useEffect(() => {
     const nav = ref.current!;
     const cur = nav.querySelector<HTMLElement>('[aria-current]');
@@ -90,8 +92,9 @@ function TabBar({ id, tab }: { id: string; tab: Tab }) {
     if (first.current) first.current = false;
     else {
       const top = (nav.nextElementSibling as HTMLElement).offsetTop - nav.offsetHeight;
-      if (scrollY > top) scrollTo(0, top);
+      if (before > top) scrollTo(0, top);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab]);
   return (
     <nav className="trip-tabs" ref={ref} aria-label="Apartados del viaje">
