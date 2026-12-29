@@ -17,7 +17,7 @@ Si la publicación falla con un aviso sobre reglas del entorno `github-pages`, a
 
 Al crear un viaje se pone el destino, las fechas, el presupuesto y unos apuntes con lo que se quiere hacer. **Crear y buscar todo** compara cómo llegar (avión, tren, autobús y coche), encuentra alojamiento dentro del presupuesto, elige qué ver, lo reparte por días y hace la maleta.
 
-- **Presupuesto**: una cifra, con cuatro niveles, o **Lo más barato posible**. Con esta segunda opción solo cuenta el precio: el vuelo, tren o autobús que menos cueste (sumando el último tramo si deja lejos) y el alojamiento más barato que tenga trivago, también compartiendo habitación si vais varios. El tope pasa a ser opcional.
+- **Presupuesto**: una cifra, con cuatro niveles, o **Lo más barato posible**. Con esta segunda opción solo cuenta el precio: el vuelo, tren o autobús que menos cueste (sumando el último tramo si deja lejos) y el alojamiento más barato que tenga trivago, también compartiendo habitación si vais varios. El tope pasa a ser opcional. A cambio, busca al menos una actividad para cada día: free tours, en los que cuenta 10 € de voluntad por persona, y actividades de pago de hasta 25 €, con buena nota, sin repetir tema y a horas que caben entre la llegada y la vuelta. Donde no hay, quedan los sitios que ver.
 - **Cómo ir**: con «Da igual» propone lo que mejor equilibra precio y tiempo para el nivel del viaje. También se puede fijar avión, tren, bus o coche. Se sale de la ciudad puesta en Ajustes o, si no hay, de la del aeropuerto.
 - **Qué planes**: «Mezcla» reserva más o menos uno de cada tres días enteros para una ruta señalizada; «Naturaleza», todos los que pueda, y completa con parajes cercanos. Las rutas difíciles se enseñan, pero no se añaden solas.
 
@@ -47,7 +47,7 @@ La clave se guarda en el móvil, solo se envía a la API de Anthropic y no se in
 
 Viajes, fotos, vídeos y documentos se guardan en el propio móvil. No hay servidor ni cuenta. Si se borra la app, se pierden: en **Ajustes → Tus datos** puedes descargar una copia y restaurarla en otro móvil.
 
-Los servicios externos reciben solo lo necesario para responder: el nombre o las coordenadas de un sitio, las monedas que conviertes, al preparar un viaje la ruta, las fechas, el número de viajeros y el tope por noche (Kiwi.com y trivago), las coordenadas de salida y llegada y la fecha (Transitous y el servidor de rutas de OpenStreetMap), las del destino si se piden rutas de montaña (Private.coffee) y, si usas los asistentes, tus mensajes, los adjuntos y los datos del viaje abierto.
+Los servicios externos reciben solo lo necesario para responder: el nombre o las coordenadas de un sitio, las monedas que conviertes, al preparar un viaje la ruta, las fechas, el número de viajeros y el tope por noche (Kiwi.com y trivago), el destino, las fechas y cuántos sois si buscas lo más barato (GuruWalk), las coordenadas de salida y llegada y la fecha (Transitous y el servidor de rutas de OpenStreetMap), las del destino si se piden rutas de montaña (Private.coffee) y, si usas los asistentes, tus mensajes, los adjuntos y los datos del viaje abierto.
 
 ## Límites
 
@@ -57,7 +57,7 @@ Los servicios externos reciben solo lo necesario para responder: el nombre o las
 - Los horarios de tren y autobús son los que publica cada compañía. Puede faltar alguna. Se conocen unos tres meses antes: para fechas más lejanas se enseña el mismo día de otra semana, y se avisa.
 - Las rutas de montaña salen de OpenStreetMap. Distancia, desnivel, tiempo y dificultad son orientativos y no se sabe si un camino está cortado o nevado: hay que mirarlo antes de salir. El servidor que las busca es gratuito y a ratos está lleno: la app sigue intentándolo por detrás y las añade cuando contesta.
 - Las horas de las visitas son orientativas. No se conocen los horarios de cada sitio.
-- Vuelos y alojamiento salen de los servicios públicos que [Kiwi.com](https://mcp.kiwi.com) y [trivago](https://mcp.trivago.com) ofrecen para asistentes de IA. Podrían cambiar o dejar de funcionar, y las condiciones de Kiwi.com no permiten el uso comercial, igual que [Transitous](https://transitous.org/api/): esta app es para uso personal.
+- Vuelos y alojamiento salen de los servicios públicos que [Kiwi.com](https://mcp.kiwi.com) y [trivago](https://mcp.trivago.com) ofrecen para asistentes de IA, y las actividades, del de [GuruWalk](https://ai.guruwalk.com/docs/walkers). Podrían cambiar o dejar de funcionar, y las condiciones de Kiwi.com no permiten el uso comercial, igual que [Transitous](https://transitous.org/api/): esta app es para uso personal.
 - No sincroniza entre móviles. Para pasar los datos se usa la copia de seguridad.
 
 ## Desarrollo
@@ -73,7 +73,7 @@ React, TypeScript y Vite. Los datos se guardan en IndexedDB (`src/lib/db.ts`), l
 
 ## Fuentes
 
-Precios de vuelos de [Kiwi.com](https://www.kiwi.com) y de alojamiento de [trivago](https://www.trivago.com). Horarios de tren y autobús de [Transitous](https://transitous.org) y [sus fuentes](https://transitous.org/sources/). Mapas, direcciones, carreteras y rutas de montaña de [OpenStreetMap](https://www.openstreetmap.org/copyright) (ODbL; [corregir el mapa](https://www.openstreetmap.org/fixthemap)), con los servidores de [FOSSGIS](https://routing.openstreetmap.de) y [Private.coffee](https://overpass.private.coffee). Tiempo de [Open-Meteo](https://open-meteo.com/) (CC BY 4.0). Textos y fotos de Wikipedia y Wikivoyage (CC BY-SA). Cambio de moneda de [Exchange Rate API](https://www.exchangerate-api.com) y [Frankfurter](https://frankfurter.dev). Aeropuertos de [OurAirports](https://ourairports.com) (dominio público).
+Precios de vuelos de [Kiwi.com](https://www.kiwi.com) y de alojamiento de [trivago](https://www.trivago.com). Actividades de [GuruWalk](https://www.guruwalk.com). Horarios de tren y autobús de [Transitous](https://transitous.org) y [sus fuentes](https://transitous.org/sources/). Mapas, direcciones, carreteras y rutas de montaña de [OpenStreetMap](https://www.openstreetmap.org/copyright) (ODbL; [corregir el mapa](https://www.openstreetmap.org/fixthemap)), con los servidores de [FOSSGIS](https://routing.openstreetmap.de) y [Private.coffee](https://overpass.private.coffee). Tiempo de [Open-Meteo](https://open-meteo.com/) (CC BY 4.0). Textos y fotos de Wikipedia y Wikivoyage (CC BY-SA). Cambio de moneda de [Exchange Rate API](https://www.exchangerate-api.com) y [Frankfurter](https://frankfurter.dev). Aeropuertos de [OurAirports](https://ourairports.com) (dominio público).
 
 ## Licencia
 

@@ -198,7 +198,7 @@ export function TripSheet({ trip, onClose }: { trip?: Trip; onClose: () => void 
             options={[{ id: 'cifra', label: 'Pongo una cifra' }, { id: 'barato', label: 'Lo más barato posible' }]}
             onChange={(v) => up({ level: v === 'barato' ? 'barato' : usual })}
           />
-          {cheap && <span className="field-hint">Busco lo que menos cueste para llegar y dormir, aunque sea menos cómodo o tarde más.</span>}
+          {cheap && <span className="field-hint">Busco lo que menos cueste para llegar y dormir, aunque sea menos cómodo, y al menos una actividad al día, gratis o barata.</span>}
         </div>
         <div className="cols price">
           <Field label={cheap ? 'Tope (opcional)' : 'Presupuesto total'}>

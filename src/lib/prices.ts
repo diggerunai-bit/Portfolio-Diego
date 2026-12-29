@@ -17,7 +17,7 @@ interface ToolResult {
   structuredContent?: Record<string, unknown>;
 }
 
-async function callTool(url: string, who: string, name: string, args: Record<string, unknown>): Promise<ToolResult> {
+export async function callTool(url: string, who: string, name: string, args: Record<string, unknown>): Promise<ToolResult> {
   const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
   let r: Response;
   let text: string;

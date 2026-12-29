@@ -6,7 +6,7 @@ import { better, costOf, DIFFICULTIES, MODELS, ROUTES, sortQuestion } from './mo
 import airportsJson from '../data/airports.json';
 
 import { rank, type Airport } from './airports';
-import { arrange, arrivals, blend, bounds, flightItems, freeHours, hikeDays, hikeItem, leftText, pickArrival, readWishes, rideItems, searchKey, stayCap } from './autoplan';
+import { arrange, arrivals, blend, bounds, flightItems, freeHours, hikeDays, hikeItem, leftText, pickArrival, readWishes, rideItems, searchKey, stayCap, tourDays, tourItem } from './autoplan';
 import { wikiToMarkdown, yearBefore } from './api';
 import { readZip } from './backup';
 import { DEFAULT_SHARES, KINDS, LEVELS, missingNights, money, nightGaps, nightlyCap, normalizeShares, parseNumber, summarize } from './budget';
@@ -15,8 +15,9 @@ import { toICS } from './ics';
 import { activityLinks, flightLinks, foodLinks, landLinks, outdoorLinks, stayLinks, transportLinks, type Query } from './links';
 import { climb, effort, hikeText, isWild, pickHikes, sample, trace } from './outdoors';
 import { amount, findStays, rankFlights, rankStays, readReply, readStays } from './prices';
+import { cleanTitle, confirmTours, findTours, fits, pickTours, readDates, shortlist, sureOnly, themeOf, tourCost, tourLink, type TourDay } from './tours';
 import { estimate, lastStretch, rankTrips, readItinerary, referenceDay, type Itinerary } from './routes';
-import type { Expense, Flight, Hike, Item, Leg, Ride, Stay, Trip } from './types';
+import type { Expense, Flight, Hike, Item, Leg, Ride, Stay, Tour, Trip } from './types';
 
 const trip: Trip = {
   id: 't', title: 'Lisboa', emoji: '🚋', destination: 'Lisboa', start: '2027-03-01', end: '2027-03-06', currency: 'EUR', budget: 1000, level: 'medio', travellers: 2, createdAt: 0,
@@ -490,5 +491,119 @@ describe('lo más barato posible', () => {
     expect(l[0]!.name).toBe('Hostels');
     expect(l[1]!.url).toContain('order=price');
     expect(l[1]!.url).not.toContain('min-');
+  });
+});
+
+describe('actividades', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const day = (date: string, p: Partial<TourDay> = {}): TourDay => ({ date, from: 540, to: 1440, busy: [], ...p });
+  const tour = (id: string, title: string, days: Tour['days'], p: Partial<Tour> = {}): Tour => ({
+    id, free: p.price === undefined, title, url: `https://www.guruwalk.com/walks/${id}?ref=x`, rating: 4.8, reviews: 900, minutes: 120, rate: 1, days, ...p,
+  });
+  const at = (...times: string[]) => times.map((time) => ({ time, es: true }));
+
+  it('reconoce temas, limpia títulos y descarta lo que no es una actividad', () => {
+    expect(['Paseo en barca por la Albufera', 'Espectáculo Flamenco', 'Free Tour esencial'].map(themeOf)).toEqual([1, 2, -1]);
+    expect(cleanTitle('⭐TOUR ÚNICO .Los Imprescindibles 🏆 ')).toBe('TOUR ÚNICO. Los Imprescindibles');
+    const l = (id: number, name: string, retail?: number, p = {}) => ({ type: retail === undefined ? 'free_tour' as const : 'product' as const, id, name, rating: 4.7, reviews_count: 300, duration: 90, booking_url: 'https://x.es', pricing_from: retail === undefined ? null : { retail, currency: 'EUR' }, ...p });
+    const r = shortlist([l(1, 'Free tour centro'), l(1, 'Free tour centro'), l(2, 'Traslado al aeropuerto', 9), l(3, 'Paseo en barco', 8), l(4, 'Excursión cara', 90), l(5, 'Mala nota', 5, { rating: 3.2 }), l(6, 'Valencia Tourist Card', 17), l(7, 'Museo', 6, { duration: 1440 })], 10);
+    expect(r.map((x) => x.id).sort()).toEqual([1, 3]);
+  });
+  it('pone una por día, sin repetir y a horas que caben entre la llegada y la vuelta', () => {
+    const tours = [
+      tour('centro', 'Free tour esencial', { d1: at('10:30', '17:00'), d2: at('10:30'), d3: at('10:30') }),
+      tour('centro2', 'Free tour centro histórico', { d1: at('11:00'), d2: at('11:00'), d3: at('11:00') }),
+      tour('barca', 'Paseo en barca', { d2: [{ price: 8 }], d3: [{ price: 8 }] }, { price: 8, minutes: 60 }),
+      tour('show', 'Espectáculo de flamenco', { d1: at('20:00'), d2: at('20:00') }, { price: 20, minutes: 60 }),
+    ];
+    const r = pickTours(tours, [day('d1', { from: 15 * 60 }), day('d2'), day('d3', { to: 14 * 60 })]);
+    expect(r.map((p) => p.date)).toEqual(['d1', 'd2', 'd3']);
+    expect(new Set(r.map((p) => p.tour.id)).size).toBe(3);
+    expect(r[0]!.time >= '15:00' && r[2]!.end <= '14:00').toBe(true);
+    // Los dos paseos por el centro no salen juntos habiendo otra cosa.
+    expect(r.filter((p) => p.tour.id.startsWith('centro'))).toHaveLength(1);
+    expect(pickTours(tours, [day('d9')])).toEqual([]);
+    const temas = ['misterios', 'arte urbano', 'guerra civil', 'bici'].map((x, n) => tour(`f${n}`, `Free tour ${x}`, { d1: at('10:00'), d2: at('10:00'), d3: at('10:00'), d4: at('10:00') }));
+    const mix = pickTours([...temas, tour('show', 'Espectáculo de flamenco', { d1: at('20:00'), d2: at('20:00'), d3: at('20:00'), d4: at('20:00') }, { price: 16 })], ['d1', 'd2', 'd3', 'd4'].map((d) => day(d)));
+    expect(mix.filter((p) => !p.tour.free)).toHaveLength(1);
+    // Cuenta lo que vale ese día, no el «desde».
+    const dear = [tour('a', 'Paseo en barca', { d1: [{ time: '10:00', price: 24 }] }, { price: 9 }), tour('b', 'Cata de vinos', { d1: [{ time: '10:00', price: 14 }] }, { price: 14 })];
+    expect(pickTours(dear, [day('d1')])[0]!.tour.id).toBe('b');
+    expect(sureOnly([dear[0]!, tour('c', 'Free tour', { d1: at('10:00') })]).map((t) => t.days.d1!.length)).toEqual([0, 1]);
+  });
+  it('respeta lo ocupado, prefiere español y pone hora a las entradas sin horario', () => {
+    expect(fits(tour('a', 'x', { d1: at('10:30', '12:30') }), day('d1', { busy: [[600, 720]] }))?.time).toBe('12:30');
+    expect(fits(tour('a', 'x', { d1: [{ time: '10:00', es: false }, { time: '12:00', es: true }] }), day('d1'))?.time).toBe('12:00');
+    expect(fits(tour('a', 'x', { d1: [{ price: 6 }] }), day('d1', { from: 16 * 60 }))).toMatchObject({ time: '17:00', end: '19:00' });
+    expect(fits(tour('a', 'x', {}, { open: true }), day('d1'))?.time).toBe('11:00');
+    expect(tourDays(['2027-03-01', '2027-03-02'], { date: '2027-03-01', time: '12:00' }, { date: '2027-03-02', time: '18:00', land: true }, [item({ kind: 'actividad', date: '2027-03-02', time: '10:00', endTime: '13:00' })]).map((d) => [d.from, d.to, d.busy])).toEqual([
+      [870, 1440, []], [540, 1020, [[585, 795]]],
+    ]);
+  });
+  it('lee las sesiones: agotadas fuera, precio de adulto e idioma', () => {
+    const r = readDates({ type: 'product', product_id: 1, events: [
+      { date: 'd1', start_time: '11:00', available: true, available_seats: 9, languages: ['en'], pricing: { rates: [{ name: 'Niños', price: 3 }, { name: 'Adultos', price: 8 }] } },
+      { date: 'd1', start_time: '12:00', available: true, available_seats: 0 }, { date: 'd2', start_time: '12:00', available: false },
+    ] });
+    expect(r).toEqual({ days: { d1: [{ time: '11:00', price: 8, es: false }] }, open: false });
+    expect(readDates({ type: 'product', product_id: 1, days: [{ date: 'd1', available: null }] })).toEqual({ days: {}, open: true });
+    expect(readDates({ type: 'product', product_id: 1, days: [{ date: 'd1', available: true, price_from: 7 }, { date: 'd2', available: false }] })).toEqual({ days: { d1: [{ price: 7 }] }, open: false });
+  });
+  it('apunta el precio del grupo, cuenta la voluntad y abre la reserva en ese día', () => {
+    const free = tour('free_tour-1', 'Free tour', { '2027-03-02': at('10:30') });
+    const paid = tour('product-2', 'Barca', { '2027-03-02': [{ price: 8 }] }, { price: 7, rate: 1.1 });
+    expect([tourCost(free, 2), tourCost(paid, 2), tourCost(paid, 2, { price: 8 })]).toEqual([20, 15.4, 17.6]);
+    expect(tourLink(free, '2027-03-02')).toContain('ref=x&beginsAt=2027-03-02&endsAt=2027-03-02');
+    expect(tourLink(paid, '2027-03-02')).toContain('ref=x&date=2027-03-02');
+    const i = tourItem(trip, free, { tour: free, date: '2027-03-02', time: '10:30', end: '12:30', slot: { time: '10:30', es: true } });
+    expect(i).toMatchObject({ kind: 'actividad', date: '2027-03-02', time: '10:30', endTime: '12:30', price: 20, auto: true, status: 'idea' });
+    expect(i.notes).toMatch(/voluntad.*10/);
+    expect(i.notes).not.toMatch(/orientativa|español/);
+    expect(tourItem(trip, paid, { tour: paid, date: '2027-03-02', time: '11:00', end: '13:00', slot: { price: 8 } }).notes).toMatch(/8\s€ por persona[\s\S]*orientativa/);
+  });
+
+  /** GuruWalk de mentira: contesta según la herramienta. */
+  const guru = (answers: Record<string, (a: Record<string, unknown>) => unknown>) => {
+    const asked: { name: string; args: Record<string, unknown> }[] = [];
+    vi.stubGlobal('fetch', async (_: string, init: RequestInit) => {
+      const p = (JSON.parse(init.body as string) as { params: { name: string; arguments: Record<string, unknown> } }).params;
+      asked.push({ name: p.name, args: p.arguments });
+      return new Response(JSON.stringify({ result: { structuredContent: answers[p.name]?.(p.arguments) } }));
+    });
+    return asked;
+  };
+  const q = { destination: 'Potes', lat: 43.15, lon: -4.62, start: '2027-03-01', end: '2027-03-08', people: 2, currency: 'EUR' };
+  const listing = { type: 'product', id: 5, name: 'Cata de vinos', rating: 4.6, reviews_count: 50, duration: 60, pricing_from: { retail: 21, currency: 'EUR' }, booking_url: 'https://www.guruwalk.com/walks/p5?ref=x' };
+  const where = (latitude: number | null, longitude: number | null, name = 'Pals') => ({ results: [{ type: 'product', product_id: 5, where: { latitude, longitude }, place: { name } }] });
+  it('no se cree una ciudad de nombre parecido', async () => {
+    const base = { search_tours_activities_by_destination: () => ({ place: { name: 'Pals' }, featured_products: [listing] }), get_product_availability: () => ({ results: [{ type: 'product', product_id: '5', days: [{ date: '2027-03-02', available: true, price_from: 21 }] }] }) };
+    guru({ ...base, get_product_detail: () => where(41.97, 3.15) });
+    expect(await findTours(q)).toEqual([]);
+    guru({ ...base, get_product_detail: () => where(null, null) });
+    expect(await findTours(q)).toEqual([]);
+    const asked = guru({ ...base, get_product_detail: () => where(43.16, -4.6, 'Potes') });
+    expect((await findTours(q)).map((t) => [t.id, t.price, Object.keys(t.days)])).toEqual([['product-5', 21, ['2027-03-02']]]);
+    // Ocho días son dos tramos: solo deja pedir cinco de golpe.
+    expect(asked.filter((a) => a.name === 'get_product_availability').map((a) => (a.args.items as { from_date: string; to_date: string }[])[0]).map((i) => [i!.from_date, i!.to_date])).toEqual([['2027-03-01', '2027-03-05'], ['2027-03-06', '2027-03-08']]);
+    guru({ search_tours_activities_by_destination: () => ({ place: null }) });
+    expect(await findTours(q)).toEqual([]);
+  });
+  it('confirma lo de pago y quita el día que ya no tiene plazas', async () => {
+    const paid = tour('product-5', 'Cata', { d1: [{ price: 21 }] }, { price: 21 });
+    const pick = { tour: paid, date: 'd1', time: '11:00', end: '13:00', slot: { price: 21 } };
+    guru({ get_product_availability: () => ({ results: [{ type: 'product', product_id: '5', events: [{ date: 'd1', start_time: '18:00', available: true, pricing: { rates: [{ name: 'Adultos', price: 22 }] } }] }] }) });
+    const sure = await confirmTours([paid], [pick], 2);
+    expect([sure.changed, sure.tours[0]!.days.d1]).toEqual([true, [{ time: '18:00', price: 22, es: undefined, sure: true }]]);
+    guru({ get_product_availability: () => ({ results: [{ type: 'product', product_id: '5', events: [] }] }) });
+    expect((await confirmTours([paid], [pick], 2)).tours[0]!.days.d1).toEqual([]);
+    vi.stubGlobal('fetch', async () => { throw new Error('sin red'); });
+    expect((await confirmTours([paid], [pick], 2)).tours[0]!.days.d1).toEqual([{ price: 21, sure: true }]);
+    expect((await confirmTours([paid], [{ ...pick, slot: { price: 21, sure: true } }], 2)).changed).toBe(false);
+  });
+  it('no deja días vacíos si hay pocos sitios', () => {
+    const spots = [1, 2, 3, 4, 5].map((n) => ({ lat: n, lon: n }));
+    const r = arrange(spots, ['d1', 'd2', 'd3'].map((date) => ({ date, hours: ['10:00', '12:00', '17:00'] })), { lat: 0, lon: 0 });
+    expect(new Set(r.map((x) => x.date)).size).toBe(3);
+    expect(r).toHaveLength(5);
   });
 });

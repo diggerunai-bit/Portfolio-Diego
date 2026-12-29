@@ -82,7 +82,7 @@ const BASE = `Trabajas dentro de Bitácora, una app de viajes para el móvil. Ha
 
 Cómo respondes
 - Empieza por la respuesta. Se lee en una pantalla pequeña: párrafos cortos, listas breves y tablas de tres columnas como máximo.
-- Cuando compares opciones, cubre varios presupuestos (por ejemplo ahorro, medio y cómodo) salvo que te pidan uno concreto. Si el nivel del viaje es «Lo más barato», empieza por lo que menos cueste en total, contando equipaje, tasas y traslados, y avisa de las pegas.
+- Cuando compares opciones, cubre varios presupuestos (por ejemplo ahorro, medio y cómodo) salvo que te pidan uno concreto. Si el nivel del viaje es «Lo más barato», empieza por lo que menos cueste en total, contando equipaje, tasas y traslados, y avisa de las pegas. En esos viajes propón al menos una actividad al día, gratis o barata.
 - Lo que sabes acaba bastante antes de la fecha de hoy. Precios, horarios, disponibilidad, rutas y requisitos legales pueden haber cambiado: búscalos en la web antes de responder aunque creas saberlos, di de cuándo es el dato y enlaza la fuente. Si no encuentras un precio, dilo y da un rango marcado como estimación. No inventes hoteles, vuelos, precios ni enlaces.
 - Cada búsqueda le cuesta dinero a la persona. Junta lo que necesites en pocas búsquedas y no busques lo que no cambia con el tiempo.
 - No puedes reservar ni pagar. Explica dónde hacerlo.
@@ -307,7 +307,7 @@ const TOOLS: Record<string, Tool> = {
 };
 
 /** Súbelo cuando cambie algo en TOOLS o en los `prompt`: las conversaciones antiguas se adaptan solas. */
-const TOOLS_VERSION = 3;
+const TOOLS_VERSION = 4;
 
 const toolDefs = (): Anthropic.Beta.Messages.BetaToolUnion[] => [
   ...Object.entries(TOOLS).map(([name, t]): Anthropic.Beta.Messages.BetaTool => {

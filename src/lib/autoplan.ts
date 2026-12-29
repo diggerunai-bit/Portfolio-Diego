@@ -8,7 +8,8 @@ import { findHikes, findNature, hikeText, hikeTitle } from './outdoors';
 import { packingTemplates } from './packing';
 import { airportsFor, findFlights, findStays } from './prices';
 import { findRides, lastStretch, wayScore } from './routes';
-import type { Flight, Hike, Item, Kind, Leg, Level, Ride, Search, Sight, Stay, Step, StepId, Trip, Way } from './types';
+import { confirmTours, findTours, pickTours, sureOnly, TIP, tourCost, tourLink, type TourDay, type TourPick } from './tours';
+import type { Flight, Hike, Item, Kind, Leg, Level, Ride, Search, Sight, Stay, Step, StepId, Tour, Trip, Way } from './types';
 
 /* Prepara un viaje entero: busca vuelo, alojamiento y sitios, y los reparte por días como ideas del plan. */
 
@@ -62,14 +63,18 @@ export function bounds(trip: Trip, items: Item[]): { from: Moment; to: Moment } 
 /** Horas libres de cada día: tras aterrizar se deja un rato, y antes de volver, tiempo para ir al aeropuerto. */
 export function freeHours(hours: string[], from: Moment, to: Moment, busy: Item[] = []): { date: string; hours: string[] }[] {
   return eachDay(from.date, to.date).map((date) => {
-    const taken = busy.filter((i) => i.date === date && i.time && i.kind !== 'vuelo' && i.kind !== 'alojamiento' && !i.leg).map((i) => mins(i.time!));
+    const taken = busy.filter((i) => i.date === date && i.time && i.kind !== 'vuelo' && i.kind !== 'alojamiento' && !i.leg).map((i): [number, number] => {
+      const at = mins(i.time!);
+      const end = i.endTime && (i.endDate ?? i.date) === i.date ? mins(i.endTime) + 15 : 0;
+      return [at - 90, Math.max(at + 90, end)];
+    });
     return {
       date,
       hours: hours.filter((h) => {
         const m = mins(h);
         if (date === from.date && from.time && m < mins(from.time) + (from.land ? 60 : 150)) return false;
         if (date === to.date && to.time && m + 90 > mins(to.time) - (to.land ? 60 : 180)) return false;
-        return !taken.some((t) => Math.abs(t - m) < 90);
+        return !taken.some(([a, b]) => m > a && m < b);
       }),
     };
   });
@@ -83,12 +88,15 @@ export function arrange<T extends Spot>(spots: T[], days: { date: string; hours:
   const total = days.reduce((n, d) => n + d.hours.length, 0);
   const pool = spots.slice(0, total);
   const out: { spot: T; date: string; time: string }[] = [];
+  let waiting = days.filter((d) => d.hours.length).length;
   // Los días con más hueco eligen primero, y se llevan lo más importante con lo que tenga alrededor.
   for (const d of [...days].sort((a, b) => b.hours.length - a.hours.length)) {
     const seed = d.hours.length ? pool.shift() : undefined;
     if (!seed) continue;
     const day = [seed];
-    while (day.length < d.hours.length && pool.length) {
+    // Mejor algo cada día que unos días llenos y otros sin nada.
+    waiting -= 1;
+    while (day.length < d.hours.length && pool.length > waiting) {
       const near = pool.reduce((best, s) => (far(seed, s) < far(seed, best) ? s : best));
       day.push(near);
       pool.splice(pool.indexOf(near), 1);
@@ -225,8 +233,44 @@ export function hikeDays<D extends { hours: string[] }>(days: D[], perDay: numbe
   return safe.slice(0, n).map((hike, i) => ({ day: free[Math.floor(((i + 0.5) * free.length) / n)]!, hike }));
 }
 
+/** Los ratos en los que se puede hacer una actividad cada día. */
+export function tourDays(dates: string[], from: Moment, to: Moment, busy: Item[]): TourDay[] {
+  return dates.map((date) => ({
+    date,
+    from: Math.max(9 * 60, date === from.date && from.time ? mins(from.time) + (from.land ? 60 : 150) : 0),
+    to: date === to.date && to.time ? mins(to.time) - (to.land ? 60 : 180) : 24 * 60,
+    busy: busy
+      .filter((i) => i.date === date && i.time && i.kind !== 'vuelo' && i.kind !== 'alojamiento' && !i.leg)
+      .map((i): [number, number] => [mins(i.time!) - 15, (i.endTime && (i.endDate ?? i.date) === i.date ? mins(i.endTime) : mins(i.time!) + 90) + 15]),
+  }));
+}
+export function tourItem(trip: Trip, t: Tour, p?: TourPick): Item {
+  const n = trip.travellers;
+  const each = p?.slot?.price ?? t.price;
+  const euros = (x: number) => money(x, 'EUR');
+  return row(trip, {
+    kind: 'actividad', title: t.title, place: t.lat === undefined ? undefined : 'Punto de encuentro', lat: t.lat, lon: t.lon, link: tourLink(t, p?.date),
+    date: p?.date, time: p?.time, endTime: p?.end, price: tourCost(t, n, p?.slot),
+    notes: [
+      t.free ? `Free tour: se reserva gratis y al final se paga la voluntad. Cuento ${euros(TIP)} por persona` : `${euros(each!)} por persona en GuruWalk, visto el ${dayShort(today())}`,
+      p && !p.slot?.time && 'La hora es orientativa: elígela al reservar',
+      t.open && 'Aún no han abierto las fechas de tu viaje: mira el horario y el precio más adelante',
+      (p?.slot?.es ?? !t.foreign) ? '' : 'Puede que no sea en español',
+      'Resérvala antes: hay plazas limitadas',
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  });
+}
+
+interface Filled {
+  plans: number;
+  routes: number;
+  /** Actividades con reserva, una por día. */
+  picks: TourPick[];
+}
 /** Reparte apuntes y sitios por los días que dejan libres los vuelos y lo que ya hubiera en el plan. */
-async function fillDays(trip: Trip, list: Sight[], wishes: (Wish & Spot)[], wild: Sight[] = [], hikes: Hike[] = []): Promise<{ plans: number; routes: number }> {
+async function fillDays(trip: Trip, list: Sight[], wishes: (Wish & Spot)[], wild: Sight[] = [], hikes: Hike[] = [], tours: Tour[] = []): Promise<Filled> {
   const items = await ofTrip('items', trip.id);
   const own = await mine(trip.id);
   const b = bounds(trip, items);
@@ -253,10 +297,20 @@ async function fillDays(trip: Trip, list: Sight[], wishes: (Wish & Spot)[], wild
   const days = freeHours(hours, b.from, b.to, own);
   const walks = hikeDays(days, hours.length, hikes.filter((h) => !planned(hikeTitle(h))), trip.outdoors, asked);
   // Una cumbre no es una visita.
+  // Al menos una actividad cada día, salvo los que ya tienen ruta o algo puesto a mano.
+  const taken = new Set([...walks.map((w) => w.day.date), ...own.filter((i) => i.kind === 'actividad').map((i) => i.date)]);
+  const picks = pickTours(tours.filter((t) => !planned(t.title)), tourDays(days.map((d) => d.date).filter((d) => !taken.has(d)), b.from, b.to, own));
+  const booked = picks.map((p) => tourItem(trip, p.tour, p));
+  if (booked.length) for (const d of freeHours(hours, b.from, b.to, [...own, ...booked])) days.find((x) => x.date === d.date)!.hours = d.hours;
+  // Llegando tarde, aún da tiempo a un paseo.
+  const late = b.from.time && mins(b.from.time) + (b.from.land ? 60 : 150);
+  const arrival = days[0];
+  if (trip.level === 'barato' && late && late <= 20.5 * 60 && arrival && arrival.date !== b.to.date && !arrival.hours.length && !booked.some((i) => i.date === arrival.date) && !taken.has(arrival.date))
+    arrival.hours = [toTime(Math.ceil(late / 30) * 30)];
   const calm = wild.filter((s) => !PEAK.test(fold(`${s.title}|${s.description}`)));
   for (const s of blend(list, calm, trip.outdoors)) if (!used.has(s) && !planned(s.title)) fromSight(s);
 
-  const rows: Item[] = [];
+  const rows: Item[] = [...booked];
   const placed = new Set<unknown>();
   for (const { day, hike } of walks) {
     const end = toTime(mins(HIKE_AT) + Math.round(hike.hours * 60) + 30);
@@ -285,7 +339,7 @@ async function fillDays(trip: Trip, list: Sight[], wishes: (Wish & Spot)[], wild
   } else spread(visits, days);
   // Un apunte que no cabe no se pierde: queda sin día.
   for (const v of visits.slice(0, asked)) if (!placed.has(v)) rows.push(row(trip, v.item));
-  const tables = freeHours(Object.values(MEALS), b.from, b.to, own).map((d) => (walks.some((w) => w.day.date === d.date) ? { ...d, hours: d.hours.filter((h) => h !== MEALS.comida) } : d));
+  const tables = freeHours(Object.values(MEALS), b.from, b.to, [...own, ...booked]).map((d) => (walks.some((w) => w.day.date === d.date) ? { ...d, hours: d.hours.filter((h) => h !== MEALS.comida) } : d));
   for (const w of meals) {
     const at = MEALS[w.meal!];
     const day = tables.find((d) => d.hours.includes(at));
@@ -293,7 +347,7 @@ async function fillDays(trip: Trip, list: Sight[], wishes: (Wish & Spot)[], wild
     rows.push(row(trip, { kind: 'comida', title: w.text, place: w.lat === undefined ? undefined : w.place, lat: w.lat, lon: w.lon, date: day?.date, time: day && at, notes: 'De tus apuntes' }));
   }
   await replace(trip, ['actividad', 'comida'], rows);
-  return { plans: rows.length, routes: walks.length };
+  return { plans: rows.length, routes: walks.length, picks };
 }
 
 async function locate(trip: Trip, wishes: Wish[], list: Sight[]): Promise<(Wish & Spot)[]> {
@@ -519,8 +573,10 @@ async function stayStep(trip: Trip): Promise<{ step: Step; stays: Stay[] }> {
 }
 const stayText = (trip: Trip, s: Stay) => `${s.name}, ${money(cost(s), trip.currency, 0)}`;
 
-const daysText = ({ plans, routes }: { plans: number; routes: number }) =>
-  `${plans === 1 ? '1 plan' : `${plans} planes`} por días${routes ? `, con ${routes === 1 ? '1 ruta' : `${routes} rutas`} de montaña` : ''}`;
+const daysText = ({ plans, routes, picks }: Filled) => {
+  const extra = [picks.length && (picks.length === 1 ? '1 actividad' : `${picks.length} actividades`), routes && `${routes === 1 ? '1 ruta' : `${routes} rutas`} de montaña`].filter(Boolean);
+  return `${plans === 1 ? '1 plan' : `${plans} planes`} por días${extra.length ? `, con ${extra.join(' y ')}` : ''}`;
+};
 
 /** Lo que falta por saber para poder buscar. */
 export function missingData(t: Trip, base = false): string[] {
@@ -584,6 +640,10 @@ export async function planTrip(tripId: string): Promise<void> {
         async (list) => ({ list, wishes: await locate(t, readWishes(t.wishes), list), error: undefined }),
         async (error: unknown) => ({ list: [] as Sight[], wishes: await locate(t, readWishes(t.wishes), []), error }),
       );
+      // Buscando lo más barato, lo que se ahorra deja sitio para hacer algo cada día. Sin respuesta queda sin definir: no es lo mismo que no haber nada.
+      const from = t.start < today() ? today() : t.start;
+      const doing = t.level !== 'barato' ? undefined
+        : findTours({ destination: t.destination, lat: t.lat!, lon: t.lon!, start: from, end: t.end ?? t.start, people: t.travellers, currency: t.currency }).catch(() => undefined);
       // Primero cómo se llega: de su precio y su hora dependen el tope para dormir y la primera noche.
       await goStep(t).then(({ step, flights, rides, way }) => {
         const r = result!;
@@ -599,7 +659,8 @@ export async function planTrip(tripId: string): Promise<void> {
       }).catch((e: unknown) => set('alojamiento', failed(e)));
       const [{ list, wishes, error }, [wild, hikes]] = await Promise.all([spots, green]);
       [result.sights, result.wild, result.hikes, result.dry] = [list.slice(0, 40), wild, hikes, dry || undefined];
-      const done = await fillDays(t, result.sights, wishes, t.outdoors ? wild : [], t.outdoors ? hikes : []);
+      const { done, tours } = await settle(t, await doing, (x) => fillDays(t, result!.sights, wishes, t.outdoors ? wild : [], t.outdoors ? hikes : [], x));
+      result.tours = tours;
       set(
         'sitios',
         error && !done.plans ? failed(error)
@@ -625,14 +686,26 @@ async function reload(tripId: string) {
   const [trip, s] = [await get('trips', tripId), await get('searches', tripId)];
   return trip && s && !running.has(tripId) ? { trip, s } : undefined;
 }
-/** Vuelve a repartir los días sin consultar a nadie: los apuntes ya situados conservan su sitio. */
+/** Llena los días y confirma las actividades elegidas; si para ese día no queda sitio, entra otra. */
+async function settle(trip: Trip, tours: Tour[] | undefined, fill: (tours?: Tour[]) => Promise<Filled>): Promise<{ done: Filled; tours?: Tour[] }> {
+  let done = await fill(tours);
+  for (let n = 0; n < 4 && tours && done.picks.length; n++) {
+    const sure = await confirmTours(tours, done.picks, trip.travellers);
+    if (!sure.changed) break;
+    tours = sure.tours;
+    // A la última, nada de pago sin confirmar.
+    done = await fill(n === 3 ? sureOnly(tours) : tours);
+  }
+  return { done, tours };
+}
+/** Vuelve a repartir los días con lo que ya se encontró: los apuntes ya situados conservan su sitio. */
 async function refill(trip: Trip, s: Search) {
   const placed = await ofTrip('items', trip.id);
   const wishes = readWishes(trip.wishes).map((w) => {
     const i = placed.find((x) => x.auto && x.title === w.text);
     return { ...w, lat: i?.lat, lon: i?.lon };
   });
-  return fillDays(trip, s.sights, wishes, s.wild, s.hikes);
+  return settle(trip, s.tours, (tours) => fillDays(trip, s.sights, wishes, s.wild, s.hikes, tours));
 }
 
 const seeking = new Set<string>();
@@ -654,8 +727,8 @@ export async function seekHikes(tripId: string): Promise<boolean> {
     const now = await reload(tripId);
     if (!now?.s.dry || now.trip.lat !== at.lat || now.trip.lon !== at.lon) return false;
     const s: Search = { ...now.s, wild, hikes, dry: undefined };
-    const done = await refill(now.trip, s);
-    await put('searches', { ...s, steps: { ...s.steps, sitios: { state: 'hecho', text: daysText(done) + (hikes.length ? '' : '. No hay rutas señalizadas cerca') } } });
+    const { done, tours } = await refill(now.trip, s);
+    await put('searches', { ...s, tours, steps: { ...s.steps, sitios: { state: 'hecho', text: daysText(done) + (hikes.length ? '' : '. No hay rutas señalizadas cerca') } } });
     return hikes.length > 0;
   } catch {
     return false;
@@ -695,7 +768,9 @@ async function arrive(trip: Trip, old: Search, items: Item[], patch: Partial<Sea
     running.delete(tripId);
     await put('searches', s);
   }
-  await refill(trip, s);
+  const { done, tours } = await refill(trip, s);
+  const sitios: Step = s.steps.sitios.state === 'hecho' ? { state: 'hecho', text: daysText(done) } : s.steps.sitios;
+  if (await get('trips', tripId)) await put('searches', { ...s, tours, steps: { ...s.steps, sitios } });
 }
 /** Añade una ruta al plan, sin día: lo pone quien viaja. */
 export async function addHike(tripId: string, id: string) {
@@ -707,6 +782,11 @@ export async function addWild(tripId: string, title: string) {
   const r = await reload(tripId);
   const s = r?.s.wild?.find((x) => x.title === title);
   if (r && s) await put('items', { ...row(r.trip, { kind: 'actividad', title: s.title, place: s.title, lat: s.lat, lon: s.lon, link: s.url, notes: s.description || undefined }), auto: undefined });
+}
+export async function addTour(tripId: string, id: string) {
+  const r = await reload(tripId);
+  const t = r?.s.tours?.find((x) => x.id === id);
+  if (r && t) await put('items', { ...tourItem(r.trip, t), auto: undefined });
 }
 export async function chooseStay(tripId: string, id: string) {
   const r = await reload(tripId);

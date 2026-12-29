@@ -168,7 +168,7 @@ export function SettingsScreen({ query }: { query: URLSearchParams }) {
           <h2>Créditos</h2>
         </div>
         <p className="muted small">
-          Precios de vuelos de Kiwi.com y de alojamiento de trivago. Horarios de tren y autobús de{' '}
+          Precios de vuelos de Kiwi.com y de alojamiento de trivago. Actividades de GuruWalk. Horarios de tren y autobús de{' '}
           <a className="link" href="https://transitous.org/sources/" target="_blank" rel="noopener noreferrer">
             Transitous
           </a>

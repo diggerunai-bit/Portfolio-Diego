@@ -1,17 +1,18 @@
-import { ArrowUpRight, Bus, CalendarDays, Car, Check, ChevronRight, CircleAlert, FileCheck, Luggage, Mountain, Plane, Plus, RefreshCw, TrainFront, UtensilsCrossed } from 'lucide-react';
+import { ArrowUpRight, Bus, CalendarDays, Car, Check, ChevronRight, CircleAlert, FileCheck, Luggage, Mountain, Plane, Plus, RefreshCw, Ticket, TrainFront, UtensilsCrossed } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { addHike, addWild, arrivals, chooseFlight, chooseRide, chooseStay, goCap, isSeeking, leftText, markBooked, missingData, planTrip, progressOf, searchKey, seekHikes, startPoint, stayNote, type Arrival } from '../lib/autoplan';
+import { addHike, addTour, addWild, arrivals, chooseFlight, chooseRide, chooseStay, goCap, isSeeking, leftText, markBooked, missingData, planTrip, progressOf, searchKey, seekHikes, startPoint, stayNote, type Arrival } from '../lib/autoplan';
 import { money, summarize } from '../lib/budget';
 import { dayShort, daysBetween, eachDay, localISO, today } from '../lib/dates';
 import { get, ofTrip, put, useLive, useSettings } from '../lib/db';
 import { drivingRoute, rome2rio, sharedRide } from '../lib/links';
 import { hikeText, hikeTitle } from '../lib/outdoors';
-import type { Flight, Hike, Item, Kind, Leg, Ride, Search, Sight, Stay, Step, StepId, Trip, Way } from '../lib/types';
+import { TIP } from '../lib/tours';
+import type { Flight, Hike, Item, Kind, Leg, Ride, Search, Sight, Stay, Step, StepId, Tour, Trip, Way } from '../lib/types';
 import { KindIcon, Seg, toast } from '../ui/base';
 
 /* Preparar: se apunta lo que se quiere hacer y la app busca cómo llegar, dónde dormir y qué ver, y rellena el plan. */
 
-const hm = (min: number) => `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ''}`;
+const hm = (min: number) => min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ''}`;
 const seenAt = (at: number) => {
   const d = new Date(at);
   const day = localISO(d);
@@ -137,6 +138,7 @@ export function PrepareTab({ trip, onEditTrip }: { trip: Trip; onEditTrip: () =>
               book={(h) => <Book link={h.link} where={`${h.seller} en trivago`} onBooked={() => void markBooked(trip.id, 'alojamiento')} />}
             />
           </Part>
+          {trip.level === 'barato' && trip.start && <Doing trip={trip} tours={s.tours} items={items} onSearch={start} />}
           {trip.outdoors && s.wild && <Outdoors trip={trip} hikes={s.hikes ?? []} wild={s.wild.slice(0, 8)} items={items} wait={s.dry ? (seeking ? 'busca' : 'falta') : undefined} onSeek={seek} />}
           <section className="section">
             <div className="section-head">
@@ -189,7 +191,9 @@ function Totals({ trip, items, expenses }: { trip: Trip; items: Item[]; expenses
   const sum = summarize(trip, items, expenses);
   const of = (k: Kind) => sum.lines.filter((l) => l.kind === k).reduce((n, l) => n + l.spent + l.ideas, 0);
   const rides = items.filter((i) => i.leg).reduce((n, i) => n + (i.price ?? 0) * (i.rate ?? 1), 0);
-  const fixed = of('vuelo') + of('alojamiento') + rides;
+  // Lo de las actividades solo se suma si llevan precio.
+  const doing = of('actividad');
+  const fixed = of('vuelo') + of('alojamiento') + rides + doing;
   if (!fixed) return null;
   const left = trip.budget === undefined ? undefined : trip.budget - sum.spent - sum.ideas;
   const days = Math.max(eachDay(trip.start, trip.end).length, 1);
@@ -197,7 +201,7 @@ function Totals({ trip, items, expenses }: { trip: Trip; items: Item[]; expenses
   return (
     <section className="section card">
       <div className="money-hero" style={{ margin: 0 }}>
-        <span className="muted small">Llegar y dormir</span>
+        <span className="muted small">{doing ? 'Llegar, dormir y actividades' : 'Llegar y dormir'}</span>
         <strong className="num">{m(fixed)}</strong>
       </div>
       {left !== undefined && (
@@ -208,7 +212,7 @@ function Totals({ trip, items, expenses }: { trip: Trip; items: Item[]; expenses
           <p>
             {left < 0
               ? `Te pasas ${m(-left)} de tu presupuesto de ${m(trip.budget!)}.`
-              : `De ${m(trip.budget!)} te quedan ${m(left)} para comer, moverte y actividades: ${m(left / days / trip.travellers)} al día${trip.travellers > 1 ? ' por persona' : ''}.`}
+              : `De ${m(trip.budget!)} te quedan ${m(left)} para comer${doing ? ' y moverte' : ', moverte y actividades'}: ${m(left / days / trip.travellers)} al día${trip.travellers > 1 ? ' por persona' : ''}.`}
           </p>
         </>
       )}
@@ -459,15 +463,76 @@ function Outdoors({ trip, hikes, wild, items, wait, onSeek }: { trip: Trip; hike
     </section>
   );
 }
-function OutRow({ title, text, url, thumb, item, onAdd }: { title: string; text: string; url: string; thumb?: string; item?: Item; onAdd: () => Promise<unknown> }) {
+/** Con lo más barato posible, algo que hacer cada día: free tours y actividades de poco precio. */
+function Doing({ trip, tours, items, onSearch }: { trip: Trip; tours?: Tour[]; items: Item[]; onSearch: () => void }) {
+  const [all, setAll] = useState(false);
+  const of = (t: Tour) => items.find((i) => i.title === t.title);
+  const when = (t: Tour) => `${of(t)?.date ?? '9'}${of(t)?.time ?? ''}`;
+  const list = [...(tours ?? [])].sort((a, b) => when(a).localeCompare(when(b)));
+  const inPlan = list.filter(of).length;
+  const some = all ? list : list.slice(0, Math.max(inPlan, 2) + (inPlan ? 1 : 0));
+  const m = (n: number) => money(n, trip.currency, 0);
+  const cost = (t: Tour) => (t.free ? `la voluntad, ≈ ${m(TIP * t.rate)}` : `${m((of(t)?.price ?? t.price! * t.rate * trip.travellers) / trip.travellers)}`) + (trip.travellers > 1 ? ' por persona' : '');
+  return (
+    <section className="section" aria-label="Actividades">
+      <div className="section-head">
+        <h2>Actividades</h2>
+      </div>
+      {!tours ? (
+        <button type="button" className="hint" onClick={onSearch}>
+          <Ticket size={19} />
+          <span>Buscar al menos una actividad para cada día, gratis o barata</span>
+          <ChevronRight size={18} />
+        </button>
+      ) : (
+        <>
+          {!tours.length && <p className="muted" style={{ marginBottom: 10 }}>GuruWalk no tiene actividades baratas aquí para esas fechas.{items.some((i) => i.kind === 'actividad' && i.date) && ' En tu plan tienes sitios que ver.'}</p>}
+          <div className="rows cards">
+            {some.map((t) => {
+              const i = of(t);
+              return (
+                <OutRow
+                  key={t.id}
+                  title={t.title}
+                  text={[`${t.rating.toLocaleString('es', { maximumFractionDigits: 1 })}/5 (${t.reviews.toLocaleString('es')})`, t.minutes > 0 && hm(t.minutes), cost(t)].filter(Boolean).join(' · ')}
+                  url={i?.link ?? t.url}
+                  thumb={t.thumb}
+                  icon={<Ticket size={20} />}
+                  item={i}
+                  onAdd={() => addTour(trip.id, t.id)}
+                />
+              );
+            })}
+          </div>
+          {(list.length > some.length || all) && (
+            <button type="button" className="link more" onClick={() => setAll(!all)}>
+              {all ? 'Ver menos' : `Ver más actividades (${list.length - some.length})`}
+            </button>
+          )}
+          <a className="hint" href={`#/buscar?viaje=${trip.id}&ver=planes`} style={{ marginTop: 10 }}>
+            <Ticket size={19} />
+            <span>Más actividades en Civitatis y otras webs</span>
+            <ChevronRight size={18} />
+          </a>
+          {tours.length > 0 && (
+            <p className="muted small" style={{ marginTop: 10 }}>
+              Actividades de GuruWalk: toca una para reservarla. En los free tours pagas la voluntad; cuento {m(TIP * tours[0]!.rate)} por persona, más o menos lo habitual.
+            </p>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+function OutRow({ title, text, url, thumb, item, icon = <Mountain size={20} />, onAdd }: { title: string; text: string; url: string; thumb?: string; item?: Item; icon?: ReactNode; onAdd: () => Promise<unknown> }) {
   const [lost, setLost] = useState(false);
   return (
     <div className="row out">
-      <span className="shot-small out-pic">{thumb && !lost ? <img src={thumb} alt="" loading="lazy" onError={() => setLost(true)} /> : <Mountain size={20} />}</span>
+      <span className="shot-small out-pic">{thumb && !lost ? <img src={thumb} alt="" loading="lazy" onError={() => setLost(true)} /> : icon}</span>
       <a className="what" href={url} target="_blank" rel="noopener noreferrer">
         <b>{title}</b>
         <small>{text}</small>
-        {item && <small>En tu plan{item.date ? `, ${dayShort(item.date)}` : ', sin día'}</small>}
+        {item && <small>En tu plan{item.date ? `, ${dayShort(item.date)}${item.time ? ` a las ${item.time}` : ''}` : ', sin día'}</small>}
       </a>
       {item ? (
         <span className="icon-btn">

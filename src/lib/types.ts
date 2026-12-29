@@ -150,6 +150,41 @@ export interface Sight {
   thumb?: string;
   url: string;
 }
+export interface TourSlot {
+  /** Sin hora: una entrada para cualquier momento del día, o aún no se sabe. */
+  time?: string;
+  /** Euros por persona ese día. */
+  price?: number;
+  /** Si es en español, cuando se sabe. */
+  es?: boolean;
+  /** Hora y precio ya confirmados uno a uno. */
+  sure?: boolean;
+}
+/** Una actividad que se puede reservar. */
+export interface Tour {
+  id: string;
+  /** Free tour: se paga la voluntad. */
+  free: boolean;
+  title: string;
+  url: string;
+  rating: number;
+  reviews: number;
+  minutes: number;
+  /** Euros por persona, «desde». */
+  price?: number;
+  /** Unidades de la moneda del viaje por euro. */
+  rate: number;
+  lat?: number;
+  lon?: number;
+  /** Del centro del destino. */
+  km?: number;
+  thumb?: string;
+  /** No consta que sea en español. */
+  foreign?: boolean;
+  days: Record<string, TourSlot[]>;
+  /** Todavía no se han abierto las fechas del viaje. */
+  open?: boolean;
+}
 export type StepId = 'vuelo' | 'alojamiento' | 'sitios' | 'maleta';
 export interface Step {
   state: 'busca' | 'hecho' | 'falta' | 'fallo';
@@ -174,6 +209,8 @@ export interface Search {
   sights: Sight[];
   wild?: Sight[];
   hikes?: Hike[];
+  /** Actividades que se pueden reservar. Se buscan cuando se quiere lo más barato posible. */
+  tours?: Tour[];
   /** Las rutas no llegaron porque el servidor estaba lleno: se siguen buscando. */
   dry?: boolean;
 }

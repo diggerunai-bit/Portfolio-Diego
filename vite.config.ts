@@ -9,7 +9,7 @@ const CSP = [
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   "font-src 'self' data:",
-  "img-src 'self' blob: data: https://tile.openstreetmap.org https://upload.wikimedia.org https://thumb.wikimedia.org https://imgcy.trivago.com",
+  "img-src 'self' blob: data: https://tile.openstreetmap.org https://upload.wikimedia.org https://thumb.wikimedia.org https://imgcy.trivago.com https://media.guruwalk.com https://cdn.getyourguide.com",
   "media-src 'self' blob:",
   [
     "connect-src 'self' blob:",
@@ -27,6 +27,7 @@ const CSP = [
     'https://api.frankfurter.dev',
     'https://mcp.kiwi.com',
     'https://mcp.trivago.com',
+    'https://back.guruwalk.com',
     'https://api.transitous.org',
     'https://routing.openstreetmap.de',
     'https://overpass.private.coffee',

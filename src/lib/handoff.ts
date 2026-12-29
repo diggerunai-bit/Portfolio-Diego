@@ -60,7 +60,7 @@ export async function handoffText(agentId: AgentId, question: string, tripId?: s
     `Cómo quiero que respondas:
 - ${agent(agentId).prompt.replace(/ \(consulta ver_viaje\)/, '')}
 - En español de España, empezando por la respuesta y corto, para leerlo en el móvil.
-- ${t?.level === 'barato' ? 'Dame primero lo que menos cueste en total, contando equipaje, tasas y traslados, y avísame de las pegas.' : 'Si comparas opciones, dame varios presupuestos.'}
+- ${t?.level === 'barato' ? 'Dame primero lo que menos cueste en total, contando equipaje, tasas y traslados, y avísame de las pegas. Incluye al menos una actividad al día, gratis o barata.' : 'Si comparas opciones, dame varios presupuestos.'}
 - Busca en la web los precios, horarios y requisitos, di de cuándo es el dato y enlaza la fuente. No inventes nada; si no lo encuentras, dilo.`,
   ]
     .filter(Boolean)
