@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import airportsJson from '../data/airports.json';
 import { parseNumber } from '../ui/base';
 import { rank, type Airport } from './airports';
-import { wikiToMarkdown } from './api';
+import { wikiToMarkdown, yearBefore } from './api';
 import { readZip } from './backup';
 import { DEFAULT_SHARES, KINDS, LEVELS, missingNights, money, nightlyCap, normalizeShares, summarize } from './budget';
 import { addDays, countdown, eachDay, phase, rangeLabel } from './dates';
@@ -21,6 +21,11 @@ describe('fechas', () => {
     expect(addDays('2027-02-27', 3)).toBe('2027-03-02');
     expect(addDays('2027-03-27', 2)).toBe('2027-03-29');
     expect(eachDay('2027-03-27', '2027-03-30')).toHaveLength(4);
+  });
+  it('retrocede un año sin mover el día', () => {
+    expect(yearBefore('2027-02-27')).toBe('2026-02-27');
+    expect(yearBefore('2028-02-29')).toBe('2027-03-01');
+    expect(yearBefore('2028-12-31')).toBe('2027-12-31');
   });
   it('sabe en qué punto está el viaje', () => {
     expect(phase('2027-03-01', '2027-03-06', '2027-03-06')).toBe('encurso');

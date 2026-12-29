@@ -350,9 +350,9 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 [data-style='portada'] .trip-title { position: absolute; z-index: 2; inset: auto 0 20px; color: #fff; }
 [data-style='portada'] .trip-title h1 { font-size: 38px; line-height: 1.05; letter-spacing: -0.03em; }
 [data-style='portada'] .trip-title p { font-size: 16px; margin-top: 6px; }
-.stats { display: grid; grid-template-columns: repeat(3, 1fr); padding: 14px 20px 4px; gap: 12px; }
+.stats { display: flex; justify-content: space-between; padding: 14px 20px 4px; gap: 12px; }
 .stats button, .stats div { display: grid; gap: 1px; align-content: start; min-width: 0; }
-.stats b { font-size: 17px; font-weight: 650; letter-spacing: -0.01em; }
+.stats b { white-space: nowrap; font-size: 17px; font-weight: 650; letter-spacing: -0.01em; }
 .stats small { font-size: 13px; color: var(--ink-2); }
 
 [data-style='salidas'] .trip-head { padding-top: calc(60px + env(safe-area-inset-top)); }

@@ -4,12 +4,21 @@ import { searchAirports } from './airports';
 
 export class NetError extends Error {}
 
-async function json<T>(url: string): Promise<T> {
+async function json<T>(url: string, again = true): Promise<T> {
   let r: Response;
   try {
     r = await fetch(url);
   } catch {
     throw new NetError(navigator.onLine === false ? 'Sin conexión' : 'No se pudo conectar con el servicio');
+  }
+  if (r.status === 429 || r.status === 503) {
+    // Si el servicio dice cuánto esperar y es poco, se espera y se repite una vez.
+    const wait = Number(r.headers.get('retry-after'));
+    if (again && wait > 0 && wait <= 10) {
+      await new Promise((ok) => setTimeout(ok, wait * 1000 + 300));
+      return json<T>(url, false);
+    }
+    throw new NetError('El servicio está saturado, prueba en un rato');
   }
   if (!r.ok) throw new NetError(`El servicio respondió con un error (${r.status})`);
   return (await r.json()) as T;
@@ -70,6 +79,12 @@ export async function searchCities(text: string): Promise<Place[]> {
   }
 }
 
+/** Calle, ciudad y país. La dirección completa de OpenStreetMap incluye barrios y distritos y ocupa media pantalla. */
+export const shortAddress = (a: Record<string, string> = {}) =>
+  [a.road && `${a.road}${a.house_number ? ` ${a.house_number}` : ''}`, a.city ?? a.town ?? a.village ?? a.municipality ?? a.county ?? a.state, a.country]
+    .filter(Boolean)
+    .join(', ');
+
 let lastNominatim = 0;
 /** Búsqueda de direcciones y sitios. Nominatim pide como máximo una consulta por segundo. */
 export async function searchPlaces(text: string, near?: { lat: number; lon: number }): Promise<Place[]> {
@@ -77,12 +92,12 @@ export async function searchPlaces(text: string, near?: { lat: number; lon: numb
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
   lastNominatim = Date.now();
   const box = near ? `&viewbox=${near.lon - 0.5},${near.lat + 0.5},${near.lon + 0.5},${near.lat - 0.5}` : '';
-  const r = await json<{ name?: string; display_name: string; lat: string; lon: string }[]>(
-    `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&accept-language=es&q=${encodeURIComponent(text)}${box}`,
+  const r = await json<{ name?: string; display_name: string; lat: string; lon: string; address?: Record<string, string> }[]>(
+    `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=5&accept-language=es&q=${encodeURIComponent(text)}${box}`,
   );
   return r.map((p) => ({
     name: p.name || p.display_name.split(',')[0]!,
-    detail: p.display_name,
+    detail: shortAddress(p.address) || p.display_name,
     lat: +p.lat,
     lon: +p.lon,
   }));
@@ -125,8 +140,8 @@ export async function weather(lat: number, lon: number, start?: string, end?: st
   let s = past ? start! : from;
   let e = past ? end : to;
   while (e >= addDays(now, -6)) {
-    s = addDays(s, -364);
-    e = addDays(e, -364);
+    s = yearBefore(s);
+    e = yearBefore(e);
   }
   if (daysBetween(s, e) > 13) e = addDays(s, 13);
   const r = await json<Daily>(
@@ -134,6 +149,8 @@ export async function weather(lat: number, lon: number, start?: string, end?: st
   );
   return { kind: past ? ('pasado' as const) : ('historico' as const), days: toDays(r) };
 }
+/** Mismo día y mes del año anterior (el 29 de febrero pasa a 1 de marzo). */
+export const yearBefore = (d: string) => addDays(`${+d.slice(0, 4) - 1}${d.slice(4, 8)}01`, +d.slice(8) - 1);
 const toDays = (r: Daily): WeatherDay[] =>
   r.daily.time
     .map((date, i) => ({
