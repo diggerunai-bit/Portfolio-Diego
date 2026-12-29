@@ -1,0 +1,270 @@
+import { airports, distanceKm } from './airports';
+import { NetError, rate } from './api';
+import { parseNumber } from './budget';
+import type { Flight, Leg, Level, Stay } from './types';
+
+/*
+ * Vuelos de Kiwi.com y alojamiento de trivago, con precios del momento.
+ * Son sus buscadores públicos para asistentes (protocolo MCP): sin clave y accesibles desde el navegador.
+ * Las condiciones de Kiwi.com no permiten el uso comercial.
+ */
+const KIWI = 'https://mcp.kiwi.com';
+const TRIVAGO = 'https://mcp.trivago.com/mcp';
+
+interface ToolResult {
+  isError?: boolean;
+  content?: { type: string; text?: string; data?: string; mimeType?: string }[];
+  structuredContent?: Record<string, unknown>;
+}
+
+async function callTool(url: string, who: string, name: string, args: Record<string, unknown>): Promise<ToolResult> {
+  const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
+  let r: Response;
+  let text: string;
+  try {
+    r = await fetch(url, {
+      method: 'POST', body, signal: AbortSignal.timeout(45000),
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+    });
+    text = await r.text();
+  } catch {
+    throw new NetError(navigator.onLine === false ? 'Sin conexión' : `${who} no responde ahora`);
+  }
+  if (r.status === 429) throw new NetError(`${who} está saturado, prueba en un rato`);
+  if (!r.ok) throw new NetError(`${who} respondió con un error (${r.status})`);
+  try {
+    const reply = readReply(text);
+    if (!reply || reply.isError) throw new Error();
+    return reply;
+  } catch {
+    throw new NetError(`${who} ha respondido algo que no se entiende`);
+  }
+}
+/** La respuesta puede llegar como JSON o como un flujo de eventos con el JSON dentro. */
+export function readReply(text: string): ToolResult | undefined {
+  if (!text.trimStart().startsWith('{')) {
+    for (const line of text.split('\n')) {
+      if (!line.startsWith('data:')) continue;
+      const m = JSON.parse(line.slice(5)) as { result?: ToolResult };
+      if (m.result) return m.result;
+    }
+    return undefined;
+  }
+  return (JSON.parse(text) as { result?: ToolResult }).result;
+}
+const safe = (url: unknown) => (typeof url === 'string' && url.startsWith('https://') ? url : undefined);
+
+/* ---------- Vuelos ---------- */
+
+export interface FlightQuery {
+  from: string;
+  /** Uno o varios códigos: en muchas ciudades el aeropuerto barato no es el más cercano. */
+  to: string[];
+  start: string;
+  end?: string;
+  adults: number;
+  level: Level;
+  currency: string;
+  /** Lo que se puede gastar en vuelos, en `currency`. */
+  cap?: number;
+}
+interface KiwiSegment {
+  carrier: string;
+  carrierName: string;
+  flightNumber: string;
+}
+interface KiwiLeg {
+  from: string;
+  to: string;
+  departureTime: string;
+  arrivalTime: string;
+  durationSeconds: number;
+  stops: number;
+  segments: KiwiSegment[];
+}
+interface KiwiTrip {
+  id: string;
+  price: number;
+  bookingUrl: string;
+  baggage?: { personalItem?: number; cabinBag?: number; checkedBag?: number };
+  outbound: KiwiLeg;
+  inbound?: KiwiLeg;
+}
+
+const leg = (l: KiwiLeg): Leg => ({
+  from: l.from, to: l.to, dep: l.departureTime.slice(0, 16), arr: l.arrivalTime.slice(0, 16),
+  minutes: Math.round(l.durationSeconds / 60), stops: l.stops,
+  airlines: [...new Set(l.segments.map((s) => s.carrierName))].join(' y '),
+  numbers: l.segments.map((s) => s.flightNumber).join(', '),
+});
+const dmy = (iso: string) => iso.split('-').reverse().join('/');
+
+async function kiwi(q: FlightQuery, cabin: 'M' | 'C', direct = false, currency = q.currency): Promise<Flight[]> {
+  const r = await callTool(KIWI, 'Kiwi.com', 'search-flight', {
+    flyFrom: q.from, flyTo: q.to.join(','), departureDate: dmy(q.start), ...(q.end ? { returnDate: dmy(q.end) } : {}),
+    adults: q.adults, cabinClass: cabin, currency, locale: 'es', ...(direct ? { max_sector_stopovers: 0 } : {}),
+  });
+  const s = r.structuredContent as { currency?: string; itineraries?: KiwiTrip[] } | undefined;
+  const list = (s?.itineraries ?? []).filter((i) => i.price > 0 && safe(i.bookingUrl) && (!q.end || i.inbound));
+  // Kiwi.com no trabaja con todas las monedas.
+  if (!list.length) return currency === 'EUR' || direct ? [] : kiwi(q, cabin, false, 'EUR');
+  const paid = s?.currency || currency;
+  const fx = await rate(paid, q.currency);
+  return list.map((i) => ({
+    id: i.id, price: i.price, currency: paid, rate: fx, link: i.bookingUrl, out: leg(i.outbound), back: i.inbound && leg(i.inbound),
+    bags: { small: i.baggage?.personalItem ?? 0, cabin: i.baggage?.cabinBag ?? 0, hold: i.baggage?.checkedBag ?? 0 },
+  }));
+}
+
+export async function findFlights(q: FlightQuery): Promise<Flight[]> {
+  if (q.adults > 9) throw new NetError('Kiwi.com busca para 9 personas como máximo');
+  if (q.level === 'lujo') {
+    // En lujo se mira primero business; si no cabe en el presupuesto, turista.
+    const first = await kiwi(q, 'C');
+    if (first.length && (!q.cap || Math.min(...first.map((f) => f.price * f.rate)) <= q.cap)) return rankFlights(first, q.level, q.cap);
+  }
+  // Solo manda los 15 que le parecen mejores, casi siempre los baratos: los directos se piden aparte.
+  const [any, direct] = await Promise.all([kiwi(q, 'M'), kiwi(q, 'M', true).catch((): Flight[] => [])]);
+  const all = new Map([...any, ...direct].map((f) => [f.id, f]));
+  return rankFlights([...all.values()], q.level, q.cap);
+}
+
+/** Cuánto se está dispuesto a pagar de más, en proporción al más barato, por llegar antes y a buenas horas. */
+const COMFORT: Record<Level, number> = { mochilero: 0.12, medio: 0.35, comodo: 0.7, lujo: 1 };
+const awkward = (l: Leg) => (l.dep.slice(11) < '07:00' ? 1 : 0) + (l.arr.slice(11) >= '23:00' || l.arr.slice(11) < '06:00' ? 1 : 0);
+const minutes = (f: Flight) => f.out.minutes + (f.back?.minutes ?? 0);
+
+export function rankFlights(list: Flight[], level: Level, cap?: number): Flight[] {
+  const cost = (f: Flight) => f.price * f.rate;
+  const cheap = Math.min(...list.map(cost));
+  const fast = Math.min(...list.map(minutes));
+  const score = (f: Flight) => {
+    const slow = Math.min(minutes(f) / fast - 1, 3);
+    // La comodidad no justifica salirse del presupuesto.
+    const over = cap ? Math.max(0, cost(f) / cap - 1) * 3 : 0;
+    return cost(f) / cheap + over + COMFORT[level] * (slow + 0.4 * (awkward(f.out) + (f.back ? awkward(f.back) : 0)));
+  };
+  return list.map((f) => [score(f), f] as const).sort((a, b) => a[0] - b[0]).map(([, f]) => f);
+}
+
+/** Aeropuertos a los que se puede volar para ir a un sitio: el del viaje y los que haya alrededor. */
+export async function airportsFor(code: string, lat: number, lon: number): Promise<string[]> {
+  const near = (await airports())
+    .map((a) => ({ code: a.code, d: distanceKm(lat, lon, a.lat, a.lon) }))
+    .filter((a) => a.d < 85 && a.code !== code)
+    .sort((a, b) => a.d - b.d);
+  return [code, ...near.slice(0, 5).map((a) => a.code)];
+}
+
+/* ---------- Alojamiento ---------- */
+
+export interface StayQuery {
+  lat: number;
+  lon: number;
+  from: string;
+  to: string;
+  nights: number;
+  adults: number;
+  level: Level;
+  currency: string;
+  /** Precio máximo por noche, en `currency`. */
+  cap?: number;
+}
+interface TrivagoDeal {
+  advertiser: string;
+  price_per_stay: string;
+  currency: string;
+  deal_url: string;
+  price_attributes?: { id: string; name: string }[];
+}
+interface TrivagoStay {
+  accommodation_id: string;
+  accommodation_name: string;
+  hotel_rating?: number;
+  country_city?: string;
+  review_rating?: string;
+  review_count?: string;
+  latitude: number;
+  longitude: number;
+  main_image?: string;
+  deals?: TrivagoDeal[];
+}
+const TRIVAGO_CURRENCIES =
+  'AED ARS AUD AZN BGN BHD BRL CAD CHF CLP CNY COP CZK DKK DZD EGP EUR GBP HKD HRK HUF IDR ILS INR JOD JPY KRW KWD KZT LBP MAD MDL MXN MYR NGN NOK NZD OMR PEN PHP PLN QAR RON RSD RUB SAR SEK SGD THB TND TRY TWD UAH USD UYU VND ZAR'.split(' ');
+const PERKS = ['freeCancellation', 'breakfastIncluded', 'halfBoard', 'fullBoard', 'allInclusive', 'payAtProperty'];
+const STARS: Partial<Record<Level, object>> = { comodo: { '4star': true, '5star': true }, lujo: { '5star': true } };
+
+/** "1.286 €" → 1286. */
+export const amount = (s: string) => parseNumber(s.replace(/[^\d.,]/g, '').replace(/^[.,]+|[.,]+$/g, ''));
+
+export function readStays(r: ToolResult, q: Pick<StayQuery, 'lat' | 'lon' | 'from' | 'to'>, fx: number): Stay[] {
+  const list = (r.structuredContent as { accommodations?: TrivagoStay[] } | undefined)?.accommodations ?? [];
+  const photos = new Map<string, string>();
+  r.content?.forEach((c, i, all) => {
+    const id = /accommodation_id: ([\w-]+)/.exec(c.text ?? '')?.[1];
+    const next = all[i + 1];
+    if (id && next?.type === 'image' && next.data) photos.set(id, `data:${next.mimeType ?? 'image/jpeg'};base64,${next.data}`);
+  });
+  return list.flatMap((h) => {
+    // Los precios solo para socios no los puede reservar cualquiera.
+    const deals = (h.deals ?? [])
+      .filter((d) => safe(d.deal_url) && !d.price_attributes?.some((a) => a.id === 'trivagoMemberExclusive'))
+      .map((d) => ({ d, price: amount(d.price_per_stay) ?? 0 }))
+      .filter((x) => x.price > 0)
+      .sort((a, b) => a.price - b.price);
+    const best = deals[0];
+    if (!best) return [];
+    const stay: Stay = {
+      id: h.accommodation_id, name: h.accommodation_name, area: h.country_city ?? '', price: best.price, currency: best.d.currency, rate: fx,
+      link: best.d.deal_url, seller: best.d.advertiser, stars: h.hotel_rating ?? 0, score: Number(h.review_rating) || 0,
+      reviews: Number((h.review_count ?? '').replace(/\D/g, '')) || 0,
+      perks: (best.d.price_attributes ?? []).filter((a) => PERKS.includes(a.id)).map((a) => a.name),
+      lat: h.latitude, lon: h.longitude, km: distanceKm(q.lat, q.lon, h.latitude, h.longitude), from: q.from, to: q.to,
+      // Solo los primeros traen la foto dentro de la respuesta.
+      thumb: photos.get(h.accommodation_id) ?? safe(h.main_image),
+    };
+    return [stay];
+  });
+}
+
+/** Ordenados del más al menos recomendable. `over`: no había nada por debajo del tope. */
+export async function findStays(q: StayQuery): Promise<{ list: Stay[]; over: boolean }> {
+  const currency = TRIVAGO_CURRENCIES.includes(q.currency) ? q.currency : 'EUR';
+  const fx = await rate(currency, q.currency);
+  const search = async (cap?: number, stars?: object) =>
+    readStays(
+      await callTool(TRIVAGO, 'trivago', 'trivago-accommodation-radius-search', {
+        latitude: q.lat, longitude: q.lon, arrival: q.from, departure: q.to, adults: q.adults, rooms: Math.min(6, Math.ceil(q.adults / 2)),
+        country: 'ES', currency, language: 'ES_ES',
+        ...(stars ? { hotel_rating: stars } : {}),
+        ...(cap ? { price_range: { budgetType: 'PRICE_PER_NIGHT', maxPrice: Math.max(1, Math.round(cap / fx)) } } : {}),
+      }),
+      q,
+      fx,
+    );
+  const stars = STARS[q.level];
+  let list = await search(q.cap, stars);
+  // Si no hay de esa categoría dentro del presupuesto, mejor uno más sencillo que pasarse.
+  if (!list.length && stars) list = await search(q.cap);
+  if (list.length) return { list: rankStays(list, q.level), over: false };
+  if (!q.cap) return { list: [], over: false };
+  // Sin tope, trivago enseña los conocidos, no los baratos: se sube el tope poco a poco hasta que aparezca algo.
+  for (let cap = q.cap * 1.5, n = 0; !list.length && n < 7; cap *= 1.7, n++) list = await search(cap);
+  if (!list.length) list = await search();
+  return { list: list.sort((a, b) => a.price - b.price), over: list.length > 0 };
+}
+
+const TASTE: Record<Level, { score: number; price: number; stars: number }> = {
+  mochilero: { score: 0.6, price: 6, stars: 0 },
+  medio: { score: 1, price: 4, stars: 0.15 },
+  comodo: { score: 1.2, price: 2, stars: 0.5 },
+  lujo: { score: 1.4, price: 0.5, stars: 1 },
+};
+export function rankStays(list: Stay[], level: Level): Stay[] {
+  const mid = [...list].sort((a, b) => a.price - b.price)[Math.floor(list.length / 2)]?.price ?? 1;
+  const w = TASTE[level];
+  // Una nota con pocas opiniones se acerca a la media: un 10 de tres personas no gana a un 9 de tres mil.
+  const fair = (s: Stay) => (s.score * s.reviews + 7.5 * 40) / (s.reviews + 40);
+  const score = (s: Stay) => fair(s) * w.score - (s.price / mid) * w.price + s.stars * w.stars - s.km * 0.35;
+  return list.map((s) => [score(s), s] as const).sort((a, b) => b[0] - a[0]).map(([, s]) => s);
+}

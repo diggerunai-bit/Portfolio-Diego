@@ -1,6 +1,6 @@
 import {
   ArrowLeft, ArrowRight, BedDouble, CalendarDays, CalendarPlus, ChevronRight, Compass, FileText, Image as ImageIcon, Images, ListChecks, Map as MapIcon,
-  MapPin, MoreHorizontal, NotebookPen, MessageCircle, Pencil, Plane, Plus, Share2, Trash2, Users, Wallet,
+  ListTodo, MapPin, MoreHorizontal, NotebookPen, MessageCircle, Pencil, Plane, Plus, Share2, Trash2, Users, Wallet,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { LEVEL_LABEL, missingNights, money, summarize } from '../lib/budget';
@@ -16,10 +16,11 @@ import { DocsTab, NotesTab, PackingTab } from './Lists';
 import { MapTab } from './MapTab';
 import { MoneyTab } from './Money';
 import { PhotosTab } from './Photos';
+import { PrepareTab } from './Prepare';
 import { TripSheet } from './Trips';
 
 const TABS = [
-  ['plan', 'Plan', CalendarDays], ['gastos', 'Gastos', Wallet], ['fotos', 'Fotos', Images], ['mapa', 'Mapa', MapIcon], ['guia', 'Guía', Compass],
+  ['plan', 'Plan', CalendarDays], ['preparar', 'Preparar', ListTodo], ['gastos', 'Gastos', Wallet], ['fotos', 'Fotos', Images], ['mapa', 'Mapa', MapIcon], ['guia', 'Guía', Compass],
   ['maleta', 'Maleta', ListChecks], ['notas', 'Notas', NotebookPen], ['documentos', 'Documentos', FileText],
 ] as const;
 type Tab = (typeof TABS)[number][0];
@@ -46,6 +47,7 @@ export function TripScreen({ id, tab: raw }: { id: string; tab?: string }) {
       <TabBar id={trip.id} tab={tab} />
       <div className="tab-body">
         {tab === 'plan' && <PlanTab trip={trip} onEditTrip={edit} />}
+        {tab === 'preparar' && <PrepareTab trip={trip} onEditTrip={edit} />}
         {tab === 'gastos' && <MoneyTab trip={trip} onEditTrip={edit} />}
         {tab === 'fotos' && <PhotosTab trip={trip} />}
         {tab === 'mapa' && <MapTab trip={trip} />}
@@ -303,7 +305,9 @@ const byTime = (a: Item, b: Item) => (a.time ?? '99').localeCompare(b.time ?? '9
 
 function PlanItem({ item, trip, onOpen }: { item: Item; trip: Trip; onOpen: () => void }) {
   const board = useSettings()?.style === 'salidas';
-  const more = [item.kind === 'vuelo' && item.from && item.to && item.title !== `${item.from} → ${item.to}` && `${item.from} → ${item.to}`, item.place, item.endTime && !board && `hasta ${item.endTime}`]
+  // El lugar solo se añade si dice algo que no esté ya en el nombre.
+  const place = item.place && !item.title.includes(item.place) ? item.place.replace(`${item.title}, `, '') : undefined;
+  const more = [item.kind === 'vuelo' && item.from && item.to && item.title !== `${item.from} → ${item.to}` && `${item.from} → ${item.to}`, place, item.endTime && !board && `hasta ${item.endTime}`]
     .filter(Boolean)
     .join(' · ');
   return (
@@ -329,6 +333,7 @@ function PlanItem({ item, trip, onOpen }: { item: Item; trip: Trip; onOpen: () =
 
 function PlanTab({ trip, onEditTrip }: { trip: Trip; onEditTrip: () => void }) {
   const items = useLive(() => ofTrip('items', trip.id), ['items'], [trip.id]);
+  const search = useLive(async () => (await get('searches', trip.id)) ?? null, ['searches'], [trip.id]);
   const [sheet, setSheet] = useState<{ item?: Item; preset?: Partial<Item> }>();
   const now = today();
   const scrolled = useRef(false);
@@ -349,6 +354,13 @@ function PlanTab({ trip, onEditTrip }: { trip: Trip; onEditTrip: () => void }) {
   return (
     <>
       <div className="hints">
+        {search === null && !trip.demo && phase(trip.start, trip.end) === 'futuro' && (
+          <a className="hint" href={`#/viaje/${trip.id}/preparar`}>
+            <ListTodo size={19} />
+            <span>Buscar vuelo, alojamiento y sitios de una vez</span>
+            <ChevronRight size={18} />
+          </a>
+        )}
         {!trip.start && (
           <button type="button" className="hint" onClick={onEditTrip}>
             <CalendarDays size={19} />

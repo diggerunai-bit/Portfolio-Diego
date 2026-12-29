@@ -20,6 +20,7 @@ function tripText(t: Trip, items: Item[], expenses: Expense[]): string {
     `Nivel: ${LEVEL_LABEL[t.level].toLowerCase()}`,
     t.origin && `Salgo de: ${t.origin}`,
     t.budget !== undefined && `Presupuesto total: ${m(t.budget)}. Gastado o reservado: ${m(s.spent)}. En ideas: ${m(s.ideas)}`,
+    t.wishes && `Quiero hacer: ${t.wishes.split(/\n+/).join('; ')}`,
     cap !== undefined && `Tope orientativo por noche: ${m(Math.round(cap))}`,
   ];
   const spent = s.lines.filter((l) => l.spent > 0).map((l) => `${KIND_LABEL[l.kind].toLowerCase()} ${m(l.spent)}`);

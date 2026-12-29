@@ -1,9 +1,9 @@
 import { ExternalLink, Landmark, Plus } from 'lucide-react';
 import { useState } from 'react';
-import { guide, sights, sky, useAsync, weather, type Sight } from '../lib/api';
+import { guide, sights, sky, useAsync, weather } from '../lib/api';
 import { dayShort, weekday } from '../lib/dates';
 import { essentialsLinks } from '../lib/links';
-import type { Trip } from '../lib/types';
+import type { Sight, Trip } from '../lib/types';
 import { Loading, Md } from '../ui/base';
 import { LinkRows } from './Explore';
 import { saveIdea } from './Trip';
@@ -58,7 +58,7 @@ export function Weather({ trip }: { trip: Trip }) {
 }
 
 export function Sights({ lat, lon, trip }: { lat: number; lon: number; trip?: Trip }) {
-  const s = useAsync(() => sights(lat, lon), `${lat.toFixed(3)},${lon.toFixed(3)}`);
+  const s = useAsync(() => sights(lat, lon, trip?.destination), `${lat.toFixed(3)},${lon.toFixed(3)}`);
   const [n, more] = useState(8);
   const [added, setAdded] = useState<string[]>([]);
   if (!s.data) return <Loading what="los sitios cercanos" error={s.error} retry={s.retry} />;
@@ -92,7 +92,7 @@ export function Sights({ lat, lon, trip }: { lat: number; lon: number; trip?: Tr
         </button>
       )}
       <p className="muted small" style={{ marginTop: 10 }}>
-        Los más leídos en Wikipedia a menos de 10 km
+        Los más citados en Wikipedia a menos de 10 km
       </p>
     </>
   );

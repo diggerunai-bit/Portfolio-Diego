@@ -23,6 +23,8 @@ export interface Trip {
   /** Id en el almacén `blobs`. */
   cover?: string;
   coverCredit?: string;
+  /** Apuntes de lo que se quiere hacer, una cosa por línea. La búsqueda automática los mete en el plan. */
+  wishes?: string;
   /** Reparto del presupuesto en % por categoría, si se ha ajustado a mano. */
   shares?: Record<Kind, number>;
   demo?: boolean;
@@ -51,7 +53,78 @@ export interface Item {
   notes?: string;
   from?: string;
   to?: string;
+  /** Lo puso la búsqueda automática y nadie lo ha tocado: otra búsqueda puede cambiarlo. */
+  auto?: boolean;
   createdAt: number;
+}
+
+/* ---------- Búsqueda automática ---------- */
+
+export interface Leg {
+  from: string;
+  to: string;
+  /** Hora local, AAAA-MM-DDTHH:mm. */
+  dep: string;
+  arr: string;
+  minutes: number;
+  stops: number;
+  airlines: string;
+  numbers: string;
+}
+interface Offer {
+  id: string;
+  /** Precio total para todos los viajeros, en `currency`. */
+  price: number;
+  currency: string;
+  rate: number;
+  link: string;
+}
+export interface Flight extends Offer {
+  out: Leg;
+  back?: Leg;
+  bags: { small: number; cabin: number; hold: number };
+}
+export interface Stay extends Offer {
+  name: string;
+  area: string;
+  stars: number;
+  score: number;
+  reviews: number;
+  seller: string;
+  perks: string[];
+  lat: number;
+  lon: number;
+  km: number;
+  from: string;
+  to: string;
+  thumb?: string;
+}
+export interface Sight {
+  title: string;
+  description: string;
+  lat: number;
+  lon: number;
+  thumb?: string;
+  url: string;
+}
+export type StepId = 'vuelo' | 'alojamiento' | 'sitios' | 'maleta';
+export interface Step {
+  state: 'busca' | 'hecho' | 'falta' | 'fallo';
+  text: string;
+}
+/** Último resultado de la búsqueda automática de un viaje. */
+export interface Search {
+  id: string;
+  tripId: string;
+  at: number;
+  /** Datos del viaje con los que se buscó, para avisar si han cambiado. */
+  key: string;
+  steps: Record<StepId, Step>;
+  flights: Flight[];
+  flight?: string;
+  stays: Stay[];
+  stay?: string;
+  sights: Sight[];
 }
 
 export interface Expense {
@@ -133,6 +206,8 @@ export interface Settings {
   apiKey?: string;
   /** `auto` elige modelo y esfuerzo en cada pregunta; si no, el modelo fijo. */
   engine: string;
+  /** Texto que solo se ve al tocar cinco veces el título de Ajustes. No sale del móvil ni entra en las copias. */
+  secret?: string;
 }
 
 /** Modelo y esfuerzo con los que se atiende un mensaje. */

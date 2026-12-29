@@ -9,7 +9,7 @@ const CSP = [
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   "font-src 'self' data:",
-  "img-src 'self' blob: data: https://tile.openstreetmap.org https://upload.wikimedia.org",
+  "img-src 'self' blob: data: https://tile.openstreetmap.org https://upload.wikimedia.org https://thumb.wikimedia.org https://imgcy.trivago.com",
   "media-src 'self' blob:",
   [
     "connect-src 'self' blob:",
@@ -21,9 +21,12 @@ const CSP = [
     'https://es.wikipedia.org',
     'https://es.wikivoyage.org',
     'https://upload.wikimedia.org',
+    'https://thumb.wikimedia.org',
     'https://tile.openstreetmap.org',
     'https://open.er-api.com',
     'https://api.frankfurter.dev',
+    'https://mcp.kiwi.com',
+    'https://mcp.trivago.com',
   ].join(' '),
   "worker-src 'self'",
   "object-src 'none'",
@@ -81,7 +84,7 @@ export default defineConfig({
             },
           },
           {
-            urlPattern: /^https:\/\/upload\.wikimedia\.org\//,
+            urlPattern: /^https:\/\/(upload|thumb)\.wikimedia\.org\//,
             handler: 'CacheFirst',
             options: {
               cacheName: 'imagenes',

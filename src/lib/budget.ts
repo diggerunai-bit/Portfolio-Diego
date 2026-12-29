@@ -1,5 +1,5 @@
 import type { Expense, Item, Kind, Level, Trip } from './types';
-import { daysBetween } from './dates';
+import { addDays, daysBetween } from './dates';
 
 export const KINDS: Kind[] = ['vuelo', 'alojamiento', 'transporte', 'comida', 'actividad', 'otro'];
 export const KIND_LABEL: Record<Kind, string> = {
@@ -85,20 +85,35 @@ export function nightlyCap(t: Trip): number | undefined {
   return (t.budget * normalizeShares(sharesOf(t)).alojamiento) / 100 / n;
 }
 
-/** Días consecutivos sin alojamiento reservado ni previsto. */
-export function missingNights(t: Trip, items: Item[]): number {
-  if (!t.start || !t.end) return 0;
+/** Tramos de noches seguidas sin alojamiento reservado ni previsto. */
+export function nightGaps(t: Trip, items: Item[]): { from: string; to: string }[] {
+  if (!t.start || !t.end) return [];
   const stays = items.filter((i) => i.kind === 'alojamiento' && i.date);
-  let missing = 0;
+  const gaps: { from: string; to: string }[] = [];
   for (let n = 0; n < nights(t); n++) {
     const covered = stays.some((s) => {
       const from = daysBetween(t.start!, s.date!);
       const to = s.endDate ? daysBetween(t.start!, s.endDate) : from + 1;
       return n >= from && n < to;
     });
-    if (!covered) missing++;
+    if (covered) continue;
+    const from = addDays(t.start, n);
+    const last = gaps.at(-1);
+    if (last?.to === from) last.to = addDays(from, 1);
+    else gaps.push({ from, to: addDays(from, 1) });
   }
-  return missing;
+  return gaps;
+}
+export const missingNights = (t: Trip, items: Item[]) => nightGaps(t, items).reduce((n, g) => n + daysBetween(g.from, g.to), 0);
+
+/** "1.200", "1.200,50", "1200.5" y "12,5" se entienden como los escribiría cualquiera. */
+export function parseNumber(raw: string): number | undefined {
+  let s = raw.trim();
+  if (!s) return undefined;
+  if (s.includes(',')) s = s.replaceAll('.', '').replace(',', '.');
+  else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replaceAll('.', '');
+  const n = Number(s);
+  return Number.isFinite(n) ? n : undefined;
 }
 
 export function money(v: number, currency: string, digits?: number): string {

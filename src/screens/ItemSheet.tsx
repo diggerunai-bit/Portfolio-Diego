@@ -62,6 +62,8 @@ export function ItemSheet({ trip, item, preset, onClose }: { trip: Trip; item?: 
       from: flight ? t.from : undefined,
       to: flight ? t.to : undefined,
       endDate: t.date ? t.endDate : undefined,
+      // Desde que se edita es de la persona: otra búsqueda automática ya no lo cambia.
+      auto: undefined,
     } as Item);
     onClose();
   };

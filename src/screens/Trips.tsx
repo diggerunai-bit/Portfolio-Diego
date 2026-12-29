@@ -6,6 +6,7 @@ import { LEVELS, LEVEL_LABEL } from '../lib/budget';
 import { countdown, dayShort, phase, rangeLabel } from '../lib/dates';
 import { all, get, put, uid, useLive, useSettings } from '../lib/db';
 import { addDemo } from '../lib/demo';
+import { planTrip } from '../lib/autoplan';
 import { setCover } from '../lib/media';
 import type { Level, Trip } from '../lib/types';
 import { AirportInput, CityInput, Cover, Empty, Field, go, NumberInput, Seg, Sheet, toast } from '../ui/base';
@@ -50,7 +51,7 @@ export function Trips() {
       </header>
       {trips.length === 0 && (
         <Empty emoji="🧳" title="¿Adónde vamos?">
-          <p>Crea tu primer viaje. Basta con el destino; las fechas y el presupuesto pueden esperar.</p>
+          <p>Di adónde, cuándo y con cuánto dinero, y te busco vuelo, alojamiento y qué ver.</p>
           <div className="row-btns">
             <button type="button" className="btn primary" onClick={() => setCreating(true)}>
               Crear viaje
@@ -106,7 +107,7 @@ export function TripSheet({ trip, onClose }: { trip?: Trip; onClose: () => void 
   if (!settings) return null;
   const up = (p: Partial<Trip>) => set((x) => ({ ...x, ...p }));
 
-  const save = async () => {
+  const save = async (search = false) => {
     const destination = t.destination?.trim();
     if (!destination) return setError('Escribe el destino para poder guardar el viaje.');
     if (t.start && t.end && t.end < t.start) return setError('La vuelta no puede ser antes de la ida.');
@@ -120,13 +121,15 @@ export function TripSheet({ trip, onClose }: { trip?: Trip; onClose: () => void 
       level: t.level ?? 'medio',
       travellers: t.travellers || 1,
       end: t.end || t.start,
+      wishes: t.wishes?.trim() || undefined,
     } as Trip;
     await put('trips', row);
     onClose();
     if (!trip) {
-      go(`/viaje/${row.id}`);
+      go(search ? `/viaje/${row.id}/preparar` : `/viaje/${row.id}`);
+      if (search) void planTrip(row.id);
       // La foto y el aeropuerto llegan después; el viaje ya se puede usar.
-      if (row.lat !== undefined && row.lon !== undefined && !row.airport) {
+      if (!search && row.lat !== undefined && row.lon !== undefined && !row.airport) {
         const a = await nearestAirport(row.lat, row.lon);
         const cur = await get('trips', row.id);
         if (a && cur) await put('trips', { ...cur, airport: a.code });
@@ -142,9 +145,20 @@ export function TripSheet({ trip, onClose }: { trip?: Trip; onClose: () => void 
       title={trip ? 'Editar viaje' : 'Nuevo viaje'}
       onClose={onClose}
       footer={
-        <button type="button" className="btn primary" onClick={() => void save()}>
-          {trip ? 'Guardar' : 'Crear viaje'}
-        </button>
+        trip ? (
+          <button type="button" className="btn primary" onClick={() => void save()}>
+            Guardar
+          </button>
+        ) : (
+          <>
+            <button type="button" className="btn" onClick={() => void save()}>
+              Solo crear
+            </button>
+            <button type="button" className="btn primary" onClick={() => void save(true)}>
+              Crear y buscar todo
+            </button>
+          </>
+        )
       }
     >
       <div className="form">
@@ -160,16 +174,6 @@ export function TripSheet({ trip, onClose }: { trip?: Trip; onClose: () => void 
             }}
           />
         </Field>
-        <Field label="Nombre del viaje (opcional)">
-          <input value={t.title ?? ''} placeholder={t.destination || 'Luna de miel, Interrail…'} onChange={(e) => up({ title: e.target.value })} />
-        </Field>
-        <div className="chips" role="group" aria-label="Icono">
-          {[...new Set([t.emoji ?? '🧳', ...EMOJIS])].map((e) => (
-            <button key={e} type="button" className="chip" aria-pressed={t.emoji === e} aria-label={`Icono ${e}`} onClick={() => up({ emoji: e })}>
-              {e}
-            </button>
-          ))}
-        </div>
         <div className="cols">
           <Field label="Ida">
             <input
@@ -208,6 +212,19 @@ export function TripSheet({ trip, onClose }: { trip?: Trip; onClose: () => void 
           <Field label="Aeropuerto de destino">
             <AirportInput key={t.airport} code={t.airport} onChange={(a) => up({ airport: a?.code })} />
           </Field>
+        </div>
+        <Field label="Apuntes: qué quieres hacer (opcional)" hint="Una cosa por línea. Lo busco en el mapa y lo meto en el plan.">
+          <textarea value={t.wishes ?? ''} rows={3} placeholder={'Ver el Coliseo\nCenar en Trastevere'} onChange={(e) => up({ wishes: e.target.value })} />
+        </Field>
+        <Field label="Nombre del viaje (opcional)">
+          <input value={t.title ?? ''} placeholder={t.destination || 'Luna de miel, Interrail…'} onChange={(e) => up({ title: e.target.value })} />
+        </Field>
+        <div className="chips" role="group" aria-label="Icono">
+          {[...new Set([t.emoji ?? '🧳', ...EMOJIS])].map((e) => (
+            <button key={e} type="button" className="chip" aria-pressed={t.emoji === e} aria-label={`Icono ${e}`} onClick={() => up({ emoji: e })}>
+              {e}
+            </button>
+          ))}
         </div>
         {error && (
           <p className="failed" role="alert">

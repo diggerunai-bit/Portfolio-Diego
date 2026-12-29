@@ -513,6 +513,31 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 .sight b { display: block; font-weight: 550; line-height: 1.3; }
 .sight small { color: var(--ink-2); font-size: 14px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
+/* ---------- Secreto ---------- */
+
+.secret { font-size: 26px; font-weight: 650; line-height: 1.3; text-align: center; padding: 28px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* ---------- Preparar ---------- */
+
+.offer { background: var(--soft); border-radius: var(--r-lg); padding: 14px; display: grid; gap: 14px; }
+.offer .btn:not(.primary) { background: var(--bg); }
+.option { display: flex; align-items: flex-start; gap: 12px; }
+.option .what { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.option .what b { font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.option .what small { font-size: 14px; line-height: 1.4; color: var(--ink-2); }
+.option .what .num { color: var(--ink); }
+.price-tag { display: grid; justify-items: end; text-align: right; flex: none; }
+.price-tag b { font-size: 17px; font-weight: 650; }
+.price-tag small { font-size: 13px; color: var(--ink-2); }
+.shot-small { width: 64px; height: 64px; border-radius: var(--r); overflow: hidden; flex: none; display: grid; place-items: center; background: var(--soft); }
+.shot-small img { width: 100%; height: 100%; object-fit: cover; }
+@media (max-width: 350px) {
+  .option { gap: 8px; }
+  .shot-small { width: 40px; height: 40px; }
+}
+.more summary { min-height: 44px; font-size: 15px; font-weight: 550; color: var(--ink); padding: 0 2px; }
+.warned { color: var(--warn) !important; }
+
 /* ---------- Texto con formato ---------- */
 
 .md { overflow-wrap: anywhere; }

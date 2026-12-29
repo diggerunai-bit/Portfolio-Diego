@@ -13,6 +13,12 @@ Es una aplicación web instalable (PWA). Funciona en iPhone y Android, sin tiend
 
 Si la publicación falla con un aviso sobre reglas del entorno `github-pages`, añade la rama en **Settings → Environments → github-pages → Deployment branches**.
 
+## Preparar un viaje
+
+Al crear un viaje se pone el destino, las fechas, el presupuesto y unos apuntes con lo que se quiere hacer. **Crear y buscar todo** encuentra vuelo y alojamiento dentro del presupuesto, elige qué ver, lo reparte por días y hace la maleta.
+
+El resultado queda en la pestaña **Preparar**. Desde ahí se cambia por otra opción, se abre la web donde se compra y se marca como reservado. Una búsqueda nueva no toca lo reservado ni lo que se haya editado a mano.
+
 ## Asistentes de IA
 
 **Sin clave**, Bitácora prepara la pregunta con los datos del viaje y se abre en la app de Claude, donde cuenta como uso normal del plan (Pro incluido). La respuesta se queda en Claude.
@@ -37,12 +43,14 @@ La clave se guarda en el móvil, solo se envía a la API de Anthropic y no se in
 
 Viajes, fotos, vídeos y documentos se guardan en el propio móvil. No hay servidor ni cuenta. Si se borra la app, se pierden: en **Ajustes → Tus datos** puedes descargar una copia y restaurarla en otro móvil.
 
-Los servicios externos reciben solo lo necesario para responder: el nombre o las coordenadas de un sitio, las monedas que conviertes y, si usas los asistentes, tus mensajes, los adjuntos y los datos del viaje abierto.
+Los servicios externos reciben solo lo necesario para responder: el nombre o las coordenadas de un sitio, las monedas que conviertes, al preparar un viaje la ruta, las fechas, el número de viajeros y el tope por noche (Kiwi.com y trivago) y, si usas los asistentes, tus mensajes, los adjuntos y los datos del viaje abierto.
 
 ## Límites
 
-- No reserva ni paga. Abre cada web con tus fechas, viajeros y tope de precio ya puestos.
-- No muestra precios de vuelos en tiempo real. Los asistentes buscan precios en la web y conviene confirmarlos antes de comprar.
+- No reserva ni paga. Encuentra las opciones y abre la web donde se compran.
+- Los precios son los del momento de la búsqueda y cambian a menudo: hay que confirmarlos antes de comprar.
+- Las horas de las visitas son orientativas. No se conocen los horarios de cada sitio.
+- Vuelos y alojamiento salen de los servicios públicos que [Kiwi.com](https://mcp.kiwi.com) y [trivago](https://mcp.trivago.com) ofrecen para asistentes de IA. Podrían cambiar o dejar de funcionar, y las condiciones de Kiwi.com no permiten el uso comercial: esta app es para uso personal.
 - No sincroniza entre móviles. Para pasar los datos se usa la copia de seguridad.
 
 ## Desarrollo
@@ -54,8 +62,8 @@ npm test         # pruebas
 npm run build    # compila en dist/
 ```
 
-React, TypeScript y Vite. Los datos se guardan en IndexedDB (`src/lib/db.ts`), los asistentes están en `src/lib/agents.ts` y los tres aspectos en `src/styles.css`.
+React, TypeScript y Vite. Los datos se guardan en IndexedDB (`src/lib/db.ts`), la preparación automática en `src/lib/autoplan.ts` y `src/lib/prices.ts`, los asistentes en `src/lib/agents.ts` y los tres aspectos en `src/styles.css`.
 
 ## Fuentes
 
-Mapas y direcciones de [OpenStreetMap](https://www.openstreetmap.org/copyright) (ODbL). Tiempo de [Open-Meteo](https://open-meteo.com/) (CC BY 4.0). Textos y fotos de Wikipedia y Wikivoyage (CC BY-SA). Cambio de moneda de [Exchange Rate API](https://www.exchangerate-api.com) y [Frankfurter](https://frankfurter.dev). Aeropuertos de [OurAirports](https://ourairports.com) (dominio público).
+Precios de vuelos de [Kiwi.com](https://www.kiwi.com) y de alojamiento de [trivago](https://www.trivago.com). Mapas y direcciones de [OpenStreetMap](https://www.openstreetmap.org/copyright) (ODbL). Tiempo de [Open-Meteo](https://open-meteo.com/) (CC BY 4.0). Textos y fotos de Wikipedia y Wikivoyage (CC BY-SA). Cambio de moneda de [Exchange Rate API](https://www.exchangerate-api.com) y [Frankfurter](https://frankfurter.dev). Aeropuertos de [OurAirports](https://ourairports.com) (dominio público).

@@ -9,7 +9,7 @@ import { all, saveSettings, useSettings } from '../lib/db';
 import { addDemo } from '../lib/demo';
 import { bytes, shareFile } from '../lib/media';
 import type { Style, Theme } from '../lib/types';
-import { AirportInput, Confirm, Field, go, Seg, toast } from '../ui/base';
+import { AirportInput, Confirm, Field, go, Seg, Sheet, toast } from '../ui/base';
 import { canInstall, install, isInstalled } from '../ui/install';
 
 const PREVIEW: Record<Style, { name: string; theme: string }> = {
@@ -96,7 +96,7 @@ export function SettingsScreen({ query }: { query: URLSearchParams }) {
   return (
     <main className="screen">
       <header className="screen-head">
-        <h1>Ajustes</h1>
+        <SecretTitle text={s.secret} />
       </header>
       {!isInstalled() && <InstallCard />}
       <section>
@@ -165,7 +165,7 @@ export function SettingsScreen({ query }: { query: URLSearchParams }) {
           <h2>Créditos</h2>
         </div>
         <p className="muted small">
-          Mapas y direcciones de OpenStreetMap. Tiempo de Open-Meteo (CC BY 4.0). Textos y fotos de Wikipedia y Wikivoyage (CC BY-SA). Cambio de moneda de{' '}
+          Precios de vuelos de Kiwi.com y de alojamiento de trivago. Mapas y direcciones de OpenStreetMap. Tiempo de Open-Meteo (CC BY 4.0). Textos y fotos de Wikipedia y Wikivoyage (CC BY-SA). Cambio de moneda de{' '}
           <a className="link" href="https://www.exchangerate-api.com" target="_blank" rel="noopener noreferrer">
             Exchange Rate API
           </a>{' '}
@@ -176,6 +176,57 @@ export function SettingsScreen({ query }: { query: URLSearchParams }) {
         </button>
       </section>
     </main>
+  );
+}
+
+/** Cinco toques seguidos en el título abren un hueco para una frase que solo está en este móvil. */
+function SecretTitle({ text }: { text?: string }) {
+  const taps = useRef<number[]>([]);
+  const [mode, setMode] = useState<'ver' | 'escribir'>();
+  const [draft, setDraft] = useState('');
+  const write = () => {
+    setDraft(text ?? '');
+    setMode('escribir');
+  };
+  const tap = () => {
+    const now = Date.now();
+    taps.current = [...taps.current.filter((t) => now - t < 2000), now];
+    if (taps.current.length < 5) return;
+    taps.current = [];
+    if (text) setMode('ver');
+    else write();
+  };
+  return (
+    <>
+      <h1 onClick={tap} style={{ userSelect: 'none', WebkitUserSelect: 'none', touchAction: 'manipulation' }}>
+        Ajustes
+      </h1>
+      {mode && (
+        <Sheet
+          title="Secreto"
+          onClose={() => setMode(undefined)}
+          footer={
+            mode === 'ver' ? (
+              <button type="button" className="btn" onClick={write}>
+                Cambiar
+              </button>
+            ) : (
+              <button type="button" className="btn primary" onClick={() => void saveSettings({ secret: draft.trim() || undefined }).then(() => setMode(draft.trim() ? 'ver' : undefined))}>
+                Guardar
+              </button>
+            )
+          }
+        >
+          {mode === 'ver' ? (
+            <p className="secret">{text}</p>
+          ) : (
+            <Field label="Tu frase" hint="Solo se guarda en este móvil. Déjalo vacío para borrarla.">
+              <textarea value={draft} rows={3} maxLength={500} onChange={(e) => setDraft(e.target.value)} />
+            </Field>
+          )}
+        </Sheet>
+      )}
+    </>
   );
 }
 

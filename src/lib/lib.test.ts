@@ -4,15 +4,17 @@ import { describe, expect, it } from 'vitest';
 import { claudeUrl, suggestion } from './handoff';
 import { better, costOf, DIFFICULTIES, MODELS, ROUTES, sortQuestion } from './models';
 import airportsJson from '../data/airports.json';
-import { parseNumber } from '../ui/base';
+
 import { rank, type Airport } from './airports';
+import { arrange, bounds, flightItems, freeHours, readWishes, searchKey, stayCap } from './autoplan';
 import { wikiToMarkdown, yearBefore } from './api';
 import { readZip } from './backup';
-import { DEFAULT_SHARES, KINDS, LEVELS, missingNights, money, nightlyCap, normalizeShares, summarize } from './budget';
+import { DEFAULT_SHARES, KINDS, LEVELS, missingNights, money, nightGaps, nightlyCap, normalizeShares, parseNumber, summarize } from './budget';
 import { addDays, countdown, eachDay, phase, rangeLabel } from './dates';
 import { toICS } from './ics';
 import { activityLinks, flightLinks, foodLinks, stayLinks, transportLinks, type Query } from './links';
-import type { Expense, Item, Trip } from './types';
+import { amount, rankFlights, rankStays, readReply, readStays } from './prices';
+import type { Expense, Flight, Item, Leg, Stay, Trip } from './types';
 
 const trip: Trip = {
   id: 't', title: 'Lisboa', emoji: '🚋', destination: 'Lisboa', start: '2027-03-01', end: '2027-03-06', currency: 'EUR', budget: 1000, level: 'medio', travellers: 2, createdAt: 0,
@@ -188,5 +190,97 @@ describe('preguntar en la app de Claude', () => {
   it('recomienda Sonnet solo para lo difícil', () => {
     for (const q of ['Hazme un itinerario día a día', '¿Me llega el presupuesto?', '¿Necesito visado o vacunas?']) expect(suggestion(q).model).toBe('Sonnet');
     for (const q of ['Frases útiles con pronunciación', 'Planes gratis', '¿En qué zona me alojo?']) expect(suggestion(q).model).toBe('Haiku');
+  });
+});
+
+describe('búsqueda automática', () => {
+  const leg = (p: Partial<Leg>): Leg => ({ from: 'MAD', to: 'LIS', dep: '2027-03-01T10:00', arr: '2027-03-01T10:20', minutes: 80, stops: 0, airlines: 'Iberia', numbers: 'IB1', ...p });
+  const flight = (id: string, price: number, out: Partial<Leg> = {}, back: Partial<Leg> = {}): Flight => ({
+    id, price, currency: 'EUR', rate: 1, link: 'https://kiwi.com/u/x', bags: { small: 2, cabin: 0, hold: 0 },
+    out: leg(out), back: leg({ from: 'LIS', to: 'MAD', dep: '2027-03-06T18:00', arr: '2027-03-06T20:15', ...back }),
+  });
+  const stay = (id: string, p: Partial<Stay>): Stay => ({
+    id, name: id, area: 'Lisboa', stars: 3, score: 8, reviews: 2000, seller: 'x', perks: [], lat: 38.7, lon: -9.1, km: 1, from: '', to: '', price: 400, currency: 'EUR', rate: 1, link: 'https://t', ...p,
+  });
+
+  it('lee los apuntes línea a línea y sabe cuáles son de comer', () => {
+    expect(readWishes('- ver el Coliseo\n2) Cenar en Trastevere\n\nmuseo del Fado')).toEqual([
+      { text: 'Ver el Coliseo', place: 'Coliseo', meal: undefined },
+      { text: 'Cenar en Trastevere', place: 'Trastevere', meal: 'cena' },
+      { text: 'Museo del Fado', place: 'museo del Fado', meal: undefined },
+    ]);
+    expect(readWishes('Coliseo, comer pasta, Vaticano').map((w) => w.place)).toEqual(['Coliseo', 'pasta', 'Vaticano']);
+    expect(readWishes(undefined)).toEqual([]);
+  });
+  it('entiende la respuesta como JSON o como eventos', () => {
+    expect(readReply('{"result":{"isError":false}}')).toEqual({ isError: false });
+    expect(readReply('event: message\ndata: {"id":1,"result":{"isError":true}}\n\n')).toEqual({ isError: true });
+    expect(readReply('event: ping\n\n')).toBeUndefined();
+  });
+  it('lee precios escritos', () => {
+    expect(['71 €', '1.286 €', '1.286,50 €', 'US$1.200', '900 MXN'].map(amount)).toEqual([71, 1286, 1286.5, 1200, 900]);
+  });
+  it('se queda con la oferta más barata que puede reservar cualquiera', () => {
+    const deal = (p: string, id = 'roomOnly', url = 'https://www.trivago.es/x') => ({ advertiser: p, price_per_stay: p, currency: 'EUR', deal_url: url, price_attributes: [{ id, name: id }] });
+    const h = { accommodation_id: '1-2', accommodation_name: 'Casa', review_rating: '8.3', review_count: '4,321', latitude: 1, longitude: 1 };
+    const r = readStays(
+      {
+        structuredContent: { accommodations: [
+          { ...h, deals: [deal('300 €'), deal('250 €', 'trivagoMemberExclusive'), deal('280 €', 'freeCancellation'), deal('10 €', 'x', 'javascript:alert(1)')] },
+          { ...h, accommodation_id: '3', deals: [] },
+        ] },
+        content: [{ type: 'text', text: 'Photo of Casa (accommodation_id: 1-2)' }, { type: 'image', data: 'AAAA', mimeType: 'image/webp' }],
+      },
+      { lat: 1, lon: 1, from: 'a', to: 'b' }, 1,
+    );
+    expect(r).toHaveLength(1);
+    expect(r[0]).toMatchObject({ price: 280, seller: '280 €', perks: ['freeCancellation'], score: 8.3, reviews: 4321, km: 0, thumb: 'data:image/webp;base64,AAAA' });
+  });
+  it('elige el vuelo según el nivel: barato o cómodo', () => {
+    const list = [flight('madrugón', 100, { dep: '2027-03-01T06:00' }, { arr: '2027-03-06T23:50' }), flight('bueno', 115), flight('escala', 95, { minutes: 700, stops: 2 })];
+    expect(rankFlights(list, 'mochilero')[0]!.id).toBe('madrugón');
+    expect(rankFlights(list, 'medio')[0]!.id).toBe('bueno');
+    expect(rankFlights(list, 'lujo')[0]!.id).toBe('bueno');
+    expect(rankFlights([flight('caro', 150), flight('largo', 100, { minutes: 200 })], 'lujo')[0]!.id).toBe('caro');
+    expect(rankFlights([flight('caro', 150), flight('largo', 100, { minutes: 200 })], 'lujo', 100)[0]!.id).toBe('largo');
+  });
+  it('no se deja engañar por una nota alta con pocas opiniones ni por un sitio lejano', () => {
+    const list = [stay('pocas', { score: 10, reviews: 2 }), stay('buena', { score: 9 }), stay('lejos', { score: 9, km: 15 }), stay('cara', { score: 9.2, price: 900 })];
+    expect(rankStays(list, 'medio')[0]!.id).toBe('buena');
+    expect(rankStays(list, 'lujo')[0]!.id).toBe('buena');
+  });
+  it('lo que sobra del vuelo se puede gastar en dormir, pero no lo que falta', () => {
+    const base = stayCap(trip, undefined, 5)!;
+    expect(stayCap(trip, 100, 5)!).toBeGreaterThan(base);
+    expect(stayCap(trip, 500, 5)!).toBeLessThan(base);
+    expect(stayCap(trip, 5000, 5)).toBe(0);
+    expect(stayCap({ ...trip, budget: undefined }, 100, 5)).toBeUndefined();
+  });
+  it('unos apuntes vacíos no cuentan como un cambio', () => {
+    expect(searchKey({ ...trip, wishes: '' })).toBe(searchKey(trip));
+    expect(searchKey({ ...trip, wishes: 'Coliseo' })).not.toBe(searchKey(trip));
+  });
+  it('cuenta los tramos de noches sin alojamiento', () => {
+    expect(nightGaps(trip, [item({ kind: 'alojamiento', date: '2027-03-03', endDate: '2027-03-04' })])).toEqual([{ from: '2027-03-01', to: '2027-03-03' }, { from: '2027-03-04', to: '2027-03-06' }]);
+  });
+  it('no pone visitas antes de aterrizar ni cuando ya hay que volver', () => {
+    const t = { ...trip, origin: 'MAD', airport: 'LIS' };
+    const b = bounds(t, flightItems(t, flight('x', 100, { dep: '2027-03-01T13:00', arr: '2027-03-01T13:20' }, { dep: '2027-03-06T15:30' })));
+    expect(b).toEqual({ from: { date: '2027-03-01', time: '13:20' }, to: { date: '2027-03-06', time: '15:30' } });
+    const days = freeHours(['10:00', '12:30', '17:00'], b.from, b.to, [item({ date: '2027-03-02', time: '12:00' })]);
+    expect(days.map((d) => d.hours)).toEqual([['17:00'], ['10:00', '17:00'], ['10:00', '12:30', '17:00'], ['10:00', '12:30', '17:00'], ['10:00', '12:30', '17:00'], ['10:00']]);
+  });
+  it('con un vuelo que llega al día siguiente, el viaje empieza ese día', () => {
+    const t = { ...trip, origin: 'MAD', airport: 'HND' };
+    expect(bounds(t, flightItems(t, flight('x', 100, { arr: '2027-03-02T14:25' }))).from).toEqual({ date: '2027-03-02', time: '14:25' });
+  });
+  it('junta en el mismo día lo que está cerca, sin repetir ni perder nada', () => {
+    const at = (n: string, lat: number, lon: number) => ({ n, lat, lon });
+    const spots = [at('A1', 0, 0), at('B1', 1, 1), at('A2', 0, 0.01), at('B2', 1, 1.01), at('A3', 0.01, 0), at('sobra', 5, 5)];
+    const r = arrange(spots, [{ date: 'd1', hours: ['10:00', '12:00', '17:00'] }, { date: 'd2', hours: ['10:00', '12:00'] }], { lat: 0, lon: 0 });
+    const by = (d: string) => r.filter((x) => x.date === d).map((x) => x.spot.n).sort();
+    expect(by('d1')).toEqual(['A1', 'A2', 'A3']);
+    expect(by('d2')).toEqual(['B1', 'B2']);
+    expect(new Set(r.map((x) => x.date + x.time)).size).toBe(5);
   });
 });

@@ -341,6 +341,7 @@ function tripFacts(t: Trip) {
     titulo: t.title, destino: t.destination, inicio: t.start, fin: t.end, noches: nights(t) || undefined, viajeros: t.travellers,
     nivel: LEVEL_LABEL[t.level], presupuesto_total: t.budget, moneda: t.currency,
     tope_orientativo_por_noche: night && Math.round(night), aeropuerto_salida: t.origin, aeropuerto_destino: t.airport,
+    apuntes: t.wishes,
   };
 }
 async function context(tripId?: string): Promise<string> {

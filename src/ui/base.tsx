@@ -8,6 +8,7 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { searchCities, type Place } from '../lib/api';
 import { airport, searchAirports, type Airport } from '../lib/airports';
+import { parseNumber } from '../lib/budget';
 import { useStoredUrl } from '../lib/media';
 import type { Kind, Trip } from '../lib/types';
 
@@ -200,16 +201,6 @@ export function NumberInput({ value, onChange, ...rest }: { value?: number; onCh
     />
   );
 }
-/** "1.200", "1.200,50", "1200.5" y "12,5" se entienden como los escribiría cualquiera. */
-export function parseNumber(raw: string): number | undefined {
-  let s = raw.trim();
-  if (!s) return undefined;
-  if (s.includes(',')) s = s.replaceAll('.', '').replace(',', '.');
-  else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replaceAll('.', '');
-  const n = Number(s);
-  return Number.isFinite(n) ? n : undefined;
-}
-
 function Suggest<T>({ text, setText, find, render, pick, ...rest }: {
   text: string;
   setText: (s: string) => void;

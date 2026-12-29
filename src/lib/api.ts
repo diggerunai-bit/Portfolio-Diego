@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { addDays, daysBetween, today } from './dates';
-import { searchAirports } from './airports';
+import { addDays, cap, daysBetween, today } from './dates';
+import { fold, searchAirports } from './airports';
+import type { Sight } from './types';
 
 export class NetError extends Error {}
 
@@ -177,15 +178,6 @@ export function sky(code: number): [emoji: string, label: string] {
 
 /* ---------- Guía y sitios (Wikipedia y Wikivoyage) ---------- */
 
-export interface Sight {
-  title: string;
-  description: string;
-  lat: number;
-  lon: number;
-  thumb?: string;
-  url: string;
-  views: number;
-}
 interface WikiPage {
   title: string;
   description?: string;
@@ -194,40 +186,128 @@ interface WikiPage {
   fullurl?: string;
   thumbnail?: { source: string };
   coordinates?: { lat: number; lon: number }[];
-  pageviews?: Record<string, number | null>;
+  /** Puesto en los resultados de una búsqueda. */
+  index?: number;
 }
 interface Wiki {
+  error?: { code: string };
   query?: { pages?: WikiPage[] };
 }
 
-const wiki = (host: string, params: string) =>
-  json<Wiki>(`https://${host}/w/api.php?action=query&format=json&formatversion=2&origin=*&${params}`);
-
-/** Sitios cercanos con artículo en Wikipedia, de más a menos leídos. */
-export async function sights(lat: number, lon: number, radius = 10000): Promise<Sight[]> {
-  const r = await wiki(
-    'es.wikipedia.org',
-    `generator=geosearch&ggscoord=${lat}%7C${lon}&ggsradius=${radius}&ggslimit=50` +
-      '&prop=coordinates%7Cpageimages%7Cdescription%7Cinfo%7Cpageviews&inprop=url&colimit=50&pilimit=50&piprop=thumbnail&pithumbsize=500&pvipdays=30',
-  );
-  return (r.query?.pages ?? [])
-    .filter((p) => p.coordinates?.[0])
-    .map((p) => ({
-      title: p.title,
-      description: p.description ?? '',
-      lat: p.coordinates![0]!.lat,
-      lon: p.coordinates![0]!.lon,
-      thumb: p.thumbnail?.source,
-      url: p.fullurl ?? `https://es.wikipedia.org/wiki/${encodeURIComponent(p.title)}`,
-      views: Object.values(p.pageviews ?? {}).reduce<number>((a, b) => a + (b ?? 0), 0),
-    }))
-    .sort((a, b) => b.views - a.views);
+async function wiki(host: string, params: string): Promise<Wiki> {
+  const r = await json<Wiki>(`https://${host}/w/api.php?action=query&format=json&formatversion=2&origin=*&${params}`);
+  // Los errores llegan como una respuesta normal, sin resultados.
+  if (r.error) throw new NetError('Wikipedia está saturada, prueba en un rato');
+  return r;
 }
+
+/** Tipos de sitio que se buscan en los títulos. */
+const TITLES =
+  'castillo|palacio|palácio|alcázar|fortaleza|torre|catedral|bas[ií]lica|iglesia|capilla|monasterio|templo|santuario|mezquita|sinagoga|museo|galer[ií]a|plaza|praça|piazza|parque|jard[ií]n|puente|mirador|mercado|elevador|teatro|foro|fuente|fontana|tumba|medina|acueducto|arco de|cascada|playa';
+/** Grupos, para no llenar un viaje de iglesias. Hay sitios que solo se reconocen por la descripción: «Coliseo, anfiteatro en Roma». */
+const GROUPS = [
+  'catedral|basilica|iglesia|capilla|monasterio|convento|abadia|santuario|sinagoga|ermita|cartuja',
+  'mezquita|madrasa|zauia|templo|pagoda',
+  'museo|galeria|acuario|zoologico|observatorio|centro de arte',
+  'palacio|castillo|alcazar|fortaleza|qasba|kasbah|ciudadela|villa',
+  'teatro|opera|auditorio',
+  'plaza|praca|piazza|paseo|avenida|mercado|zoco|medina|barrio historico',
+  'parque|jardin|lago|playa|cascada|volcan|isla|colina|monte|mirador',
+  'torre|puente|faro|elevador|noria|puerta|arco|muralla|acueducto|rascacielos',
+  'anfiteatro|foro|yacimiento|ruina|terma|mausoleo|tumba|panteon|columna|patrimonio|monumento|estatua|fuente|fontana',
+].map((g) => new RegExp(`\\b(?:${g})(?:s|es)?\\b`));
+/** Lo que el título o el comienzo de la descripción delatan que no es una visita. */
+const NOT_SIGHT =
+  /\b(universidad|escuela|instituto|colegio|academia|archivo|ministerio|embajada|prefectura|ayuntamiento|parlamento|empresa|compania|editorial|emisora|diario|hospital|hotel|aeropuerto|estacion|metro|estadio|stadium|circuito|instalacion deportiva|recinto deportivo|building|municipio|region|provincia|distrito|antigua freguesia|batalla|atentado|terremoto|imperio|reino|diocesis|patriarcado|orden religiosa|television)\b/;
+const RUINED = /demolid|desaparecid|destruid|incendiad/;
+/** «El palacio fue…»: lo que ya no existe se cuenta en pasado. */
+const GONE = /^[^.]{0,160}?\b(fue|era|fueron|eran) (un|una|el|la|los|las|uno)\b/i;
+
+const SIGHT_PROPS = 'prop=coordinates%7Cpageimages%7Cdescription%7Cinfo&inprop=url&colimit=50&pilimit=50&piprop=thumbnail&pithumbsize=500';
+
+/**
+ * Sitios que ver cerca de un punto, de más a menos importantes. El orden sale de cuántos artículos de Wikipedia
+ * los enlazan, y suben los que nombra la guía de Wikivoyage del destino.
+ */
+export async function sights(lat: number, lon: number, destination?: string): Promise<Sight[]> {
+  const search = async (filter: string) =>
+    (
+      await wiki(
+        'es.wikipedia.org',
+        `generator=search&gsrnamespace=0&gsrlimit=50&gsrsort=incoming_links_desc&gsrsearch=${encodeURIComponent(`nearcoord:10km,${lat.toFixed(4)},${lon.toFixed(4)} ${filter}`)}&${SIGHT_PROPS}`,
+      )
+    ).query?.pages ?? [];
+  let trouble: unknown;
+  const patient = (filter: string) =>
+    search(filter)
+      .catch(() => new Promise((ok) => setTimeout(ok, 1500)).then(() => search(filter)))
+      .catch((e: unknown): WikiPage[] => {
+        trouble = e;
+        return [];
+      });
+  const [byType, byTopic, tips] = await Promise.all([
+    patient(`intitle:/(${TITLES})/i`),
+    patient('articletopic:architecture'),
+    destination ? guideText(destination).catch(() => '') : '',
+  ]);
+  if (trouble && !byType.length && !byTopic.length) throw trouble;
+  const said = fold(tips);
+  const seen = new Map<string, { p: WikiPage; rank: number; group: number }>();
+  for (const p of [...byType, ...byTopic]) {
+    const about = fold(p.description ?? '');
+    const name = fold(p.title);
+    const group = [name, about].reduce((g, text) => (g >= 0 ? g : GROUPS.findIndex((x) => x.test(text))), -1);
+    if (!p.coordinates?.[0] || group < 0 || RUINED.test(about) || NOT_SIGHT.test(`${name} | ${about.split(' ').slice(0, 3).join(' ')}`)) continue;
+    const rank = (p.index ?? 50) - (said.includes(fold(bare(p.title))) ? 25 : 0);
+    const old = seen.get(p.title);
+    if (!old || old.rank > rank) seen.set(p.title, { p, rank, group });
+  }
+  const left = [...seen.values()];
+  const top: WikiPage[] = [];
+  const count = new Map<number, number>();
+  while (left.length && top.length < 40) {
+    // Cada sitio más del mismo tipo pesa un poco menos.
+    const now = (x: (typeof left)[number]) => x.rank + 5 * (count.get(x.group) ?? 0);
+    const best = left.reduce((a, b) => (now(b) < now(a) ? b : a));
+    left.splice(left.indexOf(best), 1);
+    count.set(best.group, (count.get(best.group) ?? 0) + 1);
+    top.push(best.p);
+  }
+  if (!top.length) return [];
+
+  // La primera frase de cada artículo da la descripción que falte y delata lo que ya no existe.
+  const first = new Map<string, string>();
+  await Promise.all(
+    [top.slice(0, 20), top.slice(20)].filter((x) => x.length).map(async (part) => {
+      const r = await wiki('es.wikipedia.org', `prop=extracts&exintro=1&explaintext=1&exsentences=1&exlimit=20&titles=${encodeURIComponent(part.map((p) => p.title).join('|'))}`);
+      for (const p of r.query?.pages ?? []) if (p.extract) first.set(p.title, p.extract.trim());
+    }),
+  ).catch(() => undefined);
+  return top
+    .filter((p) => !GONE.test(first.get(p.title) ?? ''))
+    .map((p) => ({
+      title: bare(p.title), description: cap(p.description ?? '') || summary(first.get(p.title)),
+      lat: p.coordinates![0]!.lat, lon: p.coordinates![0]!.lon, thumb: p.thumbnail?.source,
+      url: p.fullurl ?? `https://es.wikipedia.org/wiki/${encodeURIComponent(p.title)}`,
+    }));
+}
+/** «Castillo de San Jorge (Lisboa)» → «Castillo de San Jorge». */
+const bare = (title: string) => title.replace(/ \([^)]*\)$/, '');
+/** Lo que es, sin repetir el nombre: «La basílica da Estrela es una iglesia…» → «Una iglesia…». */
+const summary = (sentence = '') => {
+  const t = sentence.replace(/\s*[([][^)\]]*[)\]]/g, '');
+  const is = /\b(?:es|son|se trata de)\s+((?:un|una|el|la|los|las|uno|unos|unas)\s.+)/i.exec(t)?.[1] ?? t;
+  return cap(is.length > 110 ? `${is.slice(0, 107).replace(/[\s,;]+\S*$/, '')}…` : is.replace(/\.$/, ''));
+};
 
 export interface Guide {
   text: string;
   source: 'Wikivoyage' | 'Wikipedia';
   url: string;
+}
+async function guideText(destination: string): Promise<string> {
+  const r = await wiki('es.wikivoyage.org', `prop=extracts&explaintext=1&redirects=1&titles=${encodeURIComponent(destination.split(',')[0]!.trim())}`);
+  return r.query?.pages?.[0]?.extract ?? '';
 }
 export async function guide(destination: string): Promise<Guide | null> {
   const title = encodeURIComponent(destination.split(',')[0]!.trim());

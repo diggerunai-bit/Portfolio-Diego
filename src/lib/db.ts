@@ -1,6 +1,6 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import { useEffect, useState } from 'react';
-import type { BlobRow, Chat, Check, Doc, Expense, Item, Journal, Media, Note, Settings, Trip } from './types';
+import type { BlobRow, Chat, Check, Doc, Expense, Item, Journal, Media, Note, Search, Settings, Trip } from './types';
 
 interface Schema extends DBSchema {
   trips: { key: string; value: Trip };
@@ -11,6 +11,7 @@ interface Schema extends DBSchema {
   docs: { key: string; value: Doc; indexes: { tripId: string } };
   checks: { key: string; value: Check; indexes: { tripId: string } };
   notes: { key: string; value: Note; indexes: { tripId: string } };
+  searches: { key: string; value: Search; indexes: { tripId: string } };
   chats: { key: string; value: Chat };
   blobs: { key: string; value: BlobRow };
   settings: { key: string; value: Settings };
@@ -25,24 +26,26 @@ export type Rows = {
   docs: Doc;
   checks: Check;
   notes: Note;
+  searches: Search;
   chats: Chat;
   blobs: BlobRow;
   settings: Settings;
 };
 export type Store = keyof Rows;
-export type TripStore = 'items' | 'expenses' | 'media' | 'journal' | 'docs' | 'checks' | 'notes';
-export const TRIP_STORES: TripStore[] = ['items', 'expenses', 'media', 'journal', 'docs', 'checks', 'notes'];
+export type TripStore = 'items' | 'expenses' | 'media' | 'journal' | 'docs' | 'checks' | 'notes' | 'searches';
+export const TRIP_STORES: TripStore[] = ['items', 'expenses', 'media', 'journal', 'docs', 'checks', 'notes', 'searches'];
 
 let handle: Promise<IDBPDatabase<Schema>> | undefined;
 export const db = () =>
-  (handle ??= openDB<Schema>('bitacora', 1, {
+  (handle ??= openDB<Schema>('bitacora', 2, {
+    // Crea solo lo que falte: sirve para un móvil nuevo y para uno que ya tenía datos.
     upgrade(d) {
-      d.createObjectStore('trips', { keyPath: 'id' });
-      for (const s of TRIP_STORES) d.createObjectStore(s, { keyPath: 'id' }).createIndex('tripId', 'tripId');
-      d.createObjectStore('chats', { keyPath: 'id' });
-      d.createObjectStore('blobs', { keyPath: 'id' });
-      d.createObjectStore('settings', { keyPath: 'id' });
+      const has = (s: Store) => d.objectStoreNames.contains(s);
+      for (const s of TRIP_STORES) if (!has(s)) d.createObjectStore(s, { keyPath: 'id' }).createIndex('tripId', 'tripId');
+      for (const s of ['trips', 'chats', 'blobs', 'settings'] as const) if (!has(s)) d.createObjectStore(s, { keyPath: 'id' });
     },
+    // Otra pestaña con una versión más nueva necesita que esta suelte los datos.
+    blocking: () => location.reload(),
   }));
 
 export const uid = () => crypto.randomUUID();
