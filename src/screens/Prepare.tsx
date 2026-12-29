@@ -268,6 +268,11 @@ function Going({ trip, s }: { trip: Trip; s: Search }) {
   const cap = goCap(trip);
   const over = ways.filter((a) => cap && a.cost > cap * 1.02).length;
   const people = trip.travellers > 1 ? `para ${trip.travellers}` : 'ida y vuelta';
+  // Buscando lo más barato, se explica por qué lo elegido no es lo de precio más bajo.
+  const chosen = ways.find((a) => a.way === way);
+  const less = trip.level === 'barato' && chosen
+    ? ways.filter((a) => a.cost < chosen.cost && (a.way === 'coche' || ((a.flight ?? a.ride)!.out.left ?? 0) > 15)).sort((a, b) => a.cost - b.cost)[0]
+    : undefined;
   return (
     <>
       {cap && ways.length > 0 && (
@@ -281,6 +286,13 @@ function Going({ trip, s }: { trip: Trip; s: Search }) {
             <WayRow key={a.way} a={a} on={a.way === way} trip={trip} cap={cap} onPick={() => pick(a.flight ? chooseFlight(trip.id, a.flight.id) : chooseRide(trip.id, a.ride!.id))} />
           ))}
         </div>
+      )}
+      {less && (
+        <p className="muted small" style={{ margin: '10px 0' }}>
+          {less.way === 'coche'
+            ? `En coche saldría por unos ${money(less.cost, trip.currency, 0)}, si tienes uno. No cuento peajes ni aparcamiento.`
+            : `${WAYS[less.way].label} cuesta menos, pero te deja a ${(less.flight ?? less.ride)!.out.left} km y desde allí también se paga por llegar.`}
+        </p>
       )}
       {way === 'avion' ? (
         <Options
@@ -548,6 +560,7 @@ function StayRow({ h, trip, main, onPick }: { h: Stay; trip: Trip; main: boolean
       <span className="what">
         <b>{h.name}</b>
         <small>{main ? stayNote(h) : [h.score > 0 && `${h.score.toLocaleString('es')}/10`, h.stars > 0 && `${h.stars}★`].filter(Boolean).join(' · ')}</small>
+        {h.rooms && <small>{h.rooms === 1 ? '1 habitación' : `${h.rooms} habitaciones`} para {trip.travellers}</small>}
         <small>A {h.km < 10 ? h.km.toLocaleString('es', { maximumFractionDigits: 1 }) : Math.round(h.km)} km del centro</small>
       </span>
       <Price o={h} trip={trip} more={`${money(cost(h) / n, trip.currency, 0)} la noche`} />

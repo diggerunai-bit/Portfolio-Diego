@@ -1,5 +1,6 @@
 export type Kind = 'vuelo' | 'alojamiento' | 'transporte' | 'actividad' | 'comida' | 'otro';
-export type Level = 'mochilero' | 'medio' | 'comodo' | 'lujo';
+/** `barato`: gastar lo mínimo posible, sin mirar comodidad ni tiempo. */
+export type Level = 'barato' | 'mochilero' | 'medio' | 'comodo' | 'lujo';
 export type Style = 'pagina' | 'portada' | 'salidas';
 export type Theme = 'auto' | 'light' | 'dark';
 export type AgentId = 'planificador' | 'vuelos' | 'alojamiento' | 'actividades' | 'presupuesto' | 'local';
@@ -138,6 +139,8 @@ export interface Stay extends Offer {
   from: string;
   to: string;
   thumb?: string;
+  /** Habitaciones, si no son las de siempre (una para cada dos). */
+  rooms?: number;
 }
 export interface Sight {
   title: string;

@@ -1,6 +1,6 @@
 import { strToU8, zipSync } from 'fflate';
 import type Anthropic from '@anthropic-ai/sdk';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { claudeUrl, suggestion } from './handoff';
 import { better, costOf, DIFFICULTIES, MODELS, ROUTES, sortQuestion } from './models';
 import airportsJson from '../data/airports.json';
@@ -14,8 +14,8 @@ import { addDays, countdown, eachDay, phase, rangeLabel } from './dates';
 import { toICS } from './ics';
 import { activityLinks, flightLinks, foodLinks, landLinks, outdoorLinks, stayLinks, transportLinks, type Query } from './links';
 import { climb, effort, hikeText, isWild, pickHikes, sample, trace } from './outdoors';
-import { amount, rankFlights, rankStays, readReply, readStays } from './prices';
-import { estimate, rankTrips, readItinerary, referenceDay, type Itinerary } from './routes';
+import { amount, findStays, rankFlights, rankStays, readReply, readStays } from './prices';
+import { estimate, lastStretch, rankTrips, readItinerary, referenceDay, type Itinerary } from './routes';
 import type { Expense, Flight, Hike, Item, Leg, Ride, Stay, Trip } from './types';
 
 const trip: Trip = {
@@ -428,5 +428,67 @@ describe('aire libre', () => {
     expect(landLinks(q).find((l) => l.name === 'BlaBlaCar')!.url).toMatch(/fn=Madrid&tn=Granada&db=2027-03-01&seats=2/);
     expect(landLinks({ ...q, from: undefined }).map((l) => l.name)).toEqual(['Alquiler de coche']);
     expect(outdoorLinks(q).every((l) => l.url.startsWith('https://') && /Granada/.test(l.url))).toBe(true);
+  });
+});
+
+describe('lo más barato posible', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const near = { minutes: 65 };
+  const leg = (p: Partial<Leg> = {}): Leg => ({ from: 'A', to: 'B', dep: '2027-03-01T10:00', arr: '2027-03-01T12:00', minutes: 120, stops: 0, airlines: '', numbers: '', ...p });
+  const fly = (id: string, price: number, p: Partial<Leg> = {}): Flight => ({ id, price, currency: 'EUR', rate: 1, link: '', out: leg(p), back: leg(p), bags: { small: 1, cabin: 0, hold: 0 } });
+  const ride = (mode: Ride['mode'], price: number, p: Partial<Leg> = {}): Ride => ({ id: mode, mode, out: leg(p), back: leg(p), km: 400, price, low: price, high: price });
+
+  it('en vuelos solo mira el precio y, a igualdad, el más corto', () => {
+    const list = [fly('cómodo', 101, near), fly('largo', 100, { minutes: 1900, dep: '2027-03-01T03:00' }), fly('corto', 100, { minutes: 300 })];
+    expect(rankFlights(list, 'barato').map((f) => f.id)).toEqual(['corto', 'largo', 'cómodo']);
+  });
+  it('elige lo que menos cueste contando el último tramo, y no da por hecho que hay coche', () => {
+    const pick = (f: Flight, ...r: Ride[]) => pickArrival({ ...trip, level: 'barato' }, arrivals([f], r), 1)?.way;
+    expect(pick(fly('f', 90, near), ride('bus', 95, { minutes: 700 }), ride('coche', 40))).toBe('avion');
+    expect(pick(fly('f', 90, { ...near, left: 72 }), ride('bus', 95, { minutes: 700 }))).toBe('bus');
+    expect(lastStretch(72, 2, 2)).toBeCloseTo(22.8);
+    expect(lastStretch(undefined, 2, 2)).toBe(0);
+  });
+  /** Un trivago de mentira: enseña dos de los que caben en el tope, sin orden, como el de verdad. */
+  const trivago = (hotels: { id: string; night: number; rooms: number }[]) => {
+    const asked: { rooms: number; max?: number }[] = [];
+    vi.stubGlobal('fetch', async (_: string, init: RequestInit) => {
+      const a = (JSON.parse(init.body as string) as { params: { arguments: { rooms: number; price_range?: { maxPrice: number } } } }).params.arguments;
+      asked.push({ rooms: a.rooms, max: a.price_range?.maxPrice });
+      const fit = hotels.filter((h) => h.rooms === a.rooms && h.night <= (a.price_range?.maxPrice ?? Infinity)).slice(0, 2);
+      const accommodations = fit.map((h) => ({
+        accommodation_id: h.id, accommodation_name: h.id, latitude: 1, longitude: 1, review_rating: '8',
+        deals: [{ advertiser: 'x', currency: 'EUR', price_per_stay: `${h.night * 3} €`, deal_url: 'https://x.es' }],
+      }));
+      return new Response(JSON.stringify({ result: { structuredContent: { accommodations } } }));
+    });
+    return asked;
+  };
+  const q = { lat: 1, lon: 1, from: '2027-03-01', to: '2027-03-04', nights: 3, currency: 'EUR', level: 'barato' as const };
+  it('baja el tope hasta dar con el alojamiento más barato', async () => {
+    const asked = trivago([180, 120, 90, 60, 41].map((night) => ({ id: `h${night}`, night, rooms: 1 })));
+    const r = await findStays({ ...q, adults: 2 });
+    expect(r.list.map((s) => s.price / 3)).toEqual([41, 60, 90, 120, 180]);
+    expect(asked.map((a) => a.max)).toEqual([undefined, 120, 90, 60, 41]);
+    expect([r.over, r.list[0]!.rooms]).toEqual([false, undefined]);
+    expect((await findStays({ ...q, adults: 2, cap: 30 })).over).toBe(true);
+  });
+  it('para cuatro compara una habitación con dos', async () => {
+    trivago([{ id: 'dos', night: 90, rooms: 2 }, { id: 'juntos', night: 60, rooms: 1 }, { id: 'ambos', night: 100, rooms: 1 }, { id: 'ambos', night: 95, rooms: 2 }]);
+    const { list } = await findStays({ ...q, adults: 4 });
+    expect(list.map((s) => [s.id, s.price / 3, s.rooms])).toEqual([['juntos', 60, 1], ['dos', 90, undefined], ['ambos', 95, undefined]]);
+  });
+  it('avisa si trivago no contesta y no pregunta de más si no hay nada', async () => {
+    vi.stubGlobal('fetch', async () => new Response('', { status: 429 }));
+    await expect(findStays({ ...q, adults: 2 })).rejects.toThrow(/saturado/);
+    const asked = trivago([]);
+    expect((await findStays({ ...q, adults: 2 })).list).toEqual([]);
+    expect(asked).toHaveLength(1);
+  });
+  it('en Buscar enseña albergues y ordena por precio sin poner tope', () => {
+    const l = stayLinks({ to: 'Lisboa', adults: 1, currency: 'EUR', level: 'barato' });
+    expect(l[0]!.name).toBe('Hostels');
+    expect(l[1]!.url).toContain('order=price');
+    expect(l[1]!.url).not.toContain('min-');
   });
 });

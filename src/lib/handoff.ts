@@ -1,5 +1,5 @@
 import { agent } from './agents';
-import { KIND_LABEL, KIND_ONE, LEVEL_LABEL, money, nightlyCap, nights, summarize } from './budget';
+import { KIND_LABEL, KIND_ONE, levelText, money, nightlyCap, nights, summarize } from './budget';
 import { dayLong, today } from './dates';
 import { get, ofTrip } from './db';
 import type { AgentId, Expense, Item, Trip } from './types';
@@ -17,7 +17,7 @@ function tripText(t: Trip, items: Item[], expenses: Expense[]): string {
     `Destino: ${t.destination}`,
     t.start && t.end ? `Fechas: del ${day(t.start)} al ${day(t.end)}${n ? ` (${n} ${n === 1 ? 'noche' : 'noches'})` : ''}` : 'Fechas: sin decidir',
     `Viajeros: ${t.travellers}`,
-    `Nivel: ${LEVEL_LABEL[t.level].toLowerCase()}`,
+    levelText(t.level),
     t.origin && `Salgo de: ${t.origin}`,
     t.budget !== undefined && `Presupuesto total: ${m(t.budget)}. Gastado o reservado: ${m(s.spent)}. En ideas: ${m(s.ideas)}`,
     t.by && `Prefiero ir en: ${t.by === 'avion' ? 'avión' : t.by === 'bus' ? 'autobús' : t.by}`,
@@ -60,7 +60,7 @@ export async function handoffText(agentId: AgentId, question: string, tripId?: s
     `Cómo quiero que respondas:
 - ${agent(agentId).prompt.replace(/ \(consulta ver_viaje\)/, '')}
 - En español de España, empezando por la respuesta y corto, para leerlo en el móvil.
-- Si comparas opciones, dame varios presupuestos.
+- ${t?.level === 'barato' ? 'Dame primero lo que menos cueste en total, contando equipaje, tasas y traslados, y avísame de las pegas.' : 'Si comparas opciones, dame varios presupuestos.'}
 - Busca en la web los precios, horarios y requisitos, di de cuándo es el dato y enlaza la fuente. No inventes nada; si no lo encuentras, dilo.`,
   ]
     .filter(Boolean)

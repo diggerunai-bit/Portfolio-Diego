@@ -314,7 +314,7 @@ function SharesSheet({ trip, onClose }: { trip: Trip; onClose: () => void }) {
       }
     >
       <p className="muted small" style={{ marginBottom: 16 }}>
-        Partimos de un reparto orientativo para un viaje de nivel {LEVEL_LABEL[trip.level].toLowerCase()}. Muévelo a tu gusto: siempre suma el total.
+        Partimos de un reparto orientativo para {trip.level === 'barato' ? 'gastar lo mínimo' : `un viaje de nivel ${LEVEL_LABEL[trip.level].toLowerCase()}`}. Muévelo a tu gusto: siempre suma el total.
       </p>
       <div className="form">
         {KINDS.map((k) => (

@@ -236,10 +236,15 @@ export async function findRides(q: LandQuery): Promise<{ rides: Ride[]; error?: 
 /* ---------- Qué conviene ---------- */
 
 /** Euros que vale una hora de viaje para cada nivel: lo que se pagaría por ahorrársela. */
-const HOUR: Record<Level, number> = { mochilero: 5, medio: 12, comodo: 22, lujo: 40 };
+const HOUR: Record<Level, number> = { barato: 0.1, mochilero: 5, medio: 12, comodo: 22, lujo: 40 };
+
+/** Euros que cuesta, más o menos, llegar desde una estación o un aeropuerto que queda lejos. */
+export const lastStretch = (left: number | undefined, people: number, legs: number) => Math.max(0, (left ?? 0) - 15) * 0.1 * people * legs;
 
 /** Precio más el valor del tiempo, puerta a puerta. En avión hay que sumar ir al aeropuerto, los controles y volver. Cuanto menos, mejor. */
 export function wayScore(o: { cost: number; minutes: number; legs: number; plane: boolean; left?: number }, level: Level, people: number, fx: number, cap?: number) {
   const hours = o.minutes / 60 + o.legs * ((o.plane ? 3 : 0.75) + Math.max(0, (o.left ?? 0) - 15) / 50);
-  return o.cost + hours * HOUR[level] * people * fx + (cap ? Math.max(0, o.cost - cap) * 3 : 0);
+  // Buscando lo más barato, lo que cuenta de quedarse lejos no es el tiempo, sino lo que se paga por seguir.
+  const extra = level === 'barato' ? lastStretch(o.left, people, o.legs) * fx : 0;
+  return o.cost + extra + hours * HOUR[level] * people * fx + (cap ? Math.max(0, o.cost - cap) * 3 : 0);
 }

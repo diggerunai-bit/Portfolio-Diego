@@ -105,8 +105,11 @@ export function TripSheet({ trip, onClose }: { trip?: Trip; onClose: () => void 
   const settings = useSettings();
   const [t, set] = useState<Partial<Trip>>(trip ?? { emoji: '🧳', travellers: 1, level: 'medio' });
   const [error, setError] = useState('');
+  // Si se cambia de idea, vuelve el nivel que había.
+  const [usual, setUsual] = useState<Level>(trip && trip.level !== 'barato' ? trip.level : 'medio');
   if (!settings) return null;
   const up = (p: Partial<Trip>) => set((x) => ({ ...x, ...p }));
+  const cheap = t.level === 'barato';
 
   const save = async (search = false) => {
     const destination = t.destination?.trim();
@@ -187,8 +190,18 @@ export function TripSheet({ trip, onClose }: { trip?: Trip; onClose: () => void 
             <input type="date" value={t.end ?? ''} min={t.start} onChange={(e) => up({ end: e.target.value || undefined })} />
           </Field>
         </div>
+        <div className="field">
+          <span className="field-label">Presupuesto</span>
+          <Seg<'cifra' | 'barato'>
+            label="Presupuesto"
+            value={cheap ? 'barato' : 'cifra'}
+            options={[{ id: 'cifra', label: 'Pongo una cifra' }, { id: 'barato', label: 'Lo más barato posible' }]}
+            onChange={(v) => up({ level: v === 'barato' ? 'barato' : usual })}
+          />
+          {cheap && <span className="field-hint">Busco lo que menos cueste para llegar y dormir, aunque sea menos cómodo o tarde más.</span>}
+        </div>
         <div className="cols price">
-          <Field label="Presupuesto total">
+          <Field label={cheap ? 'Tope (opcional)' : 'Presupuesto total'}>
             <NumberInput value={t.budget} placeholder="Sin límite" onChange={(budget) => up({ budget })} />
           </Field>
           <Field label="Moneda">
@@ -202,10 +215,20 @@ export function TripSheet({ trip, onClose }: { trip?: Trip; onClose: () => void 
         <Field label="Viajeros">
           <NumberInput value={t.travellers} onChange={(n) => up({ travellers: n && Math.max(1, Math.round(n)) })} />
         </Field>
-        <div className="field">
-          <span className="field-label">Cómo quieres viajar</span>
-          <Seg<Level> label="Nivel" value={t.level ?? 'medio'} options={LEVELS.map((id) => ({ id, label: LEVEL_LABEL[id] }))} onChange={(level) => up({ level })} />
-        </div>
+        {!cheap && (
+          <div className="field">
+            <span className="field-label">Cómo quieres viajar</span>
+            <Seg<Level>
+              label="Nivel"
+              value={t.level ?? 'medio'}
+              options={LEVELS.filter((id) => id !== 'barato').map((id) => ({ id, label: LEVEL_LABEL[id] }))}
+              onChange={(level) => {
+                setUsual(level);
+                up({ level });
+              }}
+            />
+          </div>
+        )}
         <Wants value={t} onChange={up} />
         <div className="cols">
           <Field label="Aeropuerto de salida">

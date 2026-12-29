@@ -130,7 +130,7 @@ export async function findFlights(q: FlightQuery): Promise<Flight[]> {
 }
 
 /** Cuánto se está dispuesto a pagar de más, en proporción al más barato, por llegar antes y a buenas horas. */
-const COMFORT: Record<Level, number> = { mochilero: 0.12, medio: 0.35, comodo: 0.7, lujo: 1 };
+const COMFORT: Record<Level, number> = { barato: 0, mochilero: 0.12, medio: 0.35, comodo: 0.7, lujo: 1 };
 const awkward = (l: Leg) => (l.dep.slice(11) < '07:00' ? 1 : 0) + (l.arr.slice(11) >= '23:00' || l.arr.slice(11) < '06:00' ? 1 : 0);
 const minutes = (f: Flight) => f.out.minutes + (f.back?.minutes ?? 0);
 
@@ -142,7 +142,7 @@ export function rankFlights(list: Flight[], level: Level, cap?: number): Flight[
     const slow = Math.min(minutes(f) / fast - 1, 3);
     // La comodidad no justifica salirse del presupuesto.
     const over = cap ? Math.max(0, cost(f) / cap - 1) * 3 : 0;
-    return cost(f) / cheap + over + COMFORT[level] * (slow + 0.4 * (awkward(f.out) + (f.back ? awkward(f.back) : 0)));
+    return cost(f) / cheap + over + COMFORT[level] * (slow + 0.4 * (awkward(f.out) + (f.back ? awkward(f.back) : 0))) + minutes(f) * 1e-7;
   };
   return list.map((f) => [score(f), f] as const).sort((a, b) => a[0] - b[0]).map(([, f]) => f);
 }
@@ -231,10 +231,11 @@ export function readStays(r: ToolResult, q: Pick<StayQuery, 'lat' | 'lon' | 'fro
 export async function findStays(q: StayQuery): Promise<{ list: Stay[]; over: boolean }> {
   const currency = TRIVAGO_CURRENCIES.includes(q.currency) ? q.currency : 'EUR';
   const fx = await rate(currency, q.currency);
-  const search = async (cap?: number, stars?: object) =>
+  const usual = Math.min(6, Math.ceil(q.adults / 2));
+  const search = async (cap?: number, stars?: object, rooms = usual) =>
     readStays(
       await callTool(TRIVAGO, 'trivago', 'trivago-accommodation-radius-search', {
-        latitude: q.lat, longitude: q.lon, arrival: q.from, departure: q.to, adults: q.adults, rooms: Math.min(6, Math.ceil(q.adults / 2)),
+        latitude: q.lat, longitude: q.lon, arrival: q.from, departure: q.to, adults: q.adults, rooms,
         country: 'ES', currency, language: 'ES_ES',
         ...(stars ? { hotel_rating: stars } : {}),
         ...(cap ? { price_range: { budgetType: 'PRICE_PER_NIGHT', maxPrice: Math.max(1, Math.round(cap / fx)) } } : {}),
@@ -242,6 +243,31 @@ export async function findStays(q: StayQuery): Promise<{ list: Stay[]; over: boo
       q,
       fx,
     );
+  if (q.level === 'barato') {
+    // trivago no ordena por precio, pero sí pone tope: se baja al precio más bajo visto hasta que no sale nada menor.
+    const lowest = async (rooms: number) => {
+      const seen = new Map<string, Stay>();
+      for (let low = Infinity, n = 0; n < 6; n++) {
+        const list = await search(n ? Math.ceil(low / q.nights) * fx : undefined, undefined, rooms).catch((e: unknown) => {
+          if (!n) throw e;
+          return [];
+        });
+        for (const s of list) seen.set(s.id, rooms === usual ? s : { ...s, rooms });
+        const least = Math.min(...list.map((s) => s.price));
+        if (!(least < low)) break;
+        low = least;
+      }
+      return [...seen.values()];
+    };
+    // Varios en la misma habitación suele salir mejor que repartirse de dos en dos, pero no siempre.
+    const tries = await Promise.allSettled([...new Set([usual, Math.min(6, Math.ceil(q.adults / 4))])].map(lowest));
+    const ok = tries.flatMap((t) => (t.status === 'fulfilled' ? [t.value] : []));
+    if (!ok.length) throw (tries[0] as PromiseRejectedResult).reason;
+    const best = new Map<string, Stay>();
+    for (const s of ok.flat()) if (!(best.get(s.id)?.price! <= s.price)) best.set(s.id, s);
+    const list = [...best.values()].sort((a, b) => a.price - b.price || b.score - a.score);
+    return { list, over: !!q.cap && !!list[0] && (list[0].price * fx) / q.nights > q.cap * 1.02 };
+  }
   const stars = STARS[q.level];
   let list = await search(q.cap, stars);
   // Si no hay de esa categoría dentro del presupuesto, mejor uno más sencillo que pasarse.
@@ -255,6 +281,7 @@ export async function findStays(q: StayQuery): Promise<{ list: Stay[]; over: boo
 }
 
 const TASTE: Record<Level, { score: number; price: number; stars: number }> = {
+  barato: { score: 0, price: 1, stars: 0 },
   mochilero: { score: 0.6, price: 6, stars: 0 },
   medio: { score: 1, price: 4, stars: 0.15 },
   comodo: { score: 1.2, price: 2, stars: 0.5 },

@@ -1,7 +1,7 @@
 import { ArrowUpRight, ChevronDown, LocateFixed, Plus, Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { airport, nearestAirport } from '../lib/airports';
-import { LEVELS, LEVEL_LABEL, money, nightlyCap } from '../lib/budget';
+import { LEVELS, LEVEL_LABEL, levelText, money, nightlyCap } from '../lib/budget';
 import { dayLong, rangeLabel, today } from '../lib/dates';
 import { all, useLive, useSettings } from '../lib/db';
 import { activityLinks, essentialsLinks, flightLinks, foodLinks, landLinks, outdoorLinks, stayLinks, transportLinks, type Link, type Query } from '../lib/links';
@@ -35,9 +35,9 @@ type View = (typeof VIEWS)[number][0];
 const SAVE: Record<View, Kind> = { vuelos: 'vuelo', tierra: 'transporte', aire: 'actividad', alojamiento: 'alojamiento', planes: 'actividad', comida: 'comida', transporte: 'transporte', util: 'otro' };
 
 /** Tope por noche cuando el viaje no tiene presupuesto. Son filtros de búsqueda, no precios reales. */
-const NIGHT: Record<Level, number | undefined> = { mochilero: 40, medio: 90, comodo: 180, lujo: undefined };
+const NIGHT: Record<Level, number | undefined> = { barato: undefined, mochilero: 40, medio: 90, comodo: 180, lujo: undefined };
 /** Con presupuesto, cada nivel aprieta o suelta el tope que sale de tu reparto. */
-const STRETCH: Record<Level, number | undefined> = { mochilero: 0.5, medio: 0.8, comodo: 1.2, lujo: undefined };
+const STRETCH: Record<Level, number | undefined> = { barato: undefined, mochilero: 0.5, medio: 0.8, comodo: 1.2, lujo: undefined };
 
 interface Form {
   tripId?: string;
@@ -116,14 +116,15 @@ export function Explore({ query }: { query: URLSearchParams }) {
     const when = !start ? '' : end && end !== start ? ` (fechas: ${rangeLabel(start, end)})` : ` el ${dayLong(start)}`;
     const who = q.adults === 1 ? 'para 1 persona' : `para ${q.adults} personas`;
     const max = form.night ? `, hasta ${money(form.night, currency)} por noche` : '';
-    const level = LEVEL_LABEL[form.level].toLowerCase();
+    const level = levelText(form.level);
+    const cheap = form.level === 'barato';
     const [agentId, text] = {
-      vuelos: ['vuelos', `Busca vuelos ${origin ? `desde ${origin} ` : ''}a ${q.to}${when} ${who}. Nivel ${level}. Dame opciones baratas, equilibradas y cómodas, con precios actuales.`],
-      tierra: ['vuelos', `¿Cómo voy ${cities.from ? `de ${cities.from} ` : ''}a ${q.to} sin avión${when} ${who}? Nivel ${level}. Compara tren, autobús, coche y coche compartido: precio, duración y dónde comprar.`],
-      aire: ['actividades', `Rutas de montaña y planes al aire libre cerca de ${q.to}${when} ${who}. Nivel ${level}. Dime distancia, desnivel, dificultad, cómo llegar y qué mirar antes de ir.`],
-      alojamiento: ['alojamiento', `Busca alojamiento en ${q.to}${when} ${who}${max}. Nivel ${level}. Dime la mejor zona y opciones concretas de distinto precio.`],
-      planes: ['actividades', `¿Qué hacer en ${q.to}${when}? Nivel ${level}. Mezcla planes gratis y de pago, y di qué hay que reservar.`],
-      comida: ['actividades', `¿Dónde comer en ${q.to}? Nivel ${level}. Dame sitios concretos, qué pedir y precio por persona.`],
+      vuelos: ['vuelos', `Busca vuelos ${origin ? `desde ${origin} ` : ''}a ${q.to}${when} ${who}. ${level}. ${cheap ? 'Dame primero lo más barato, contando el equipaje,' : 'Dame opciones baratas, equilibradas y cómodas,'} con precios actuales.`],
+      tierra: ['vuelos', `¿Cómo voy ${cities.from ? `de ${cities.from} ` : ''}a ${q.to} sin avión${when} ${who}? ${level}. Compara tren, autobús, coche y coche compartido: precio, duración y dónde comprar.`],
+      aire: ['actividades', `Rutas de montaña y planes al aire libre cerca de ${q.to}${when} ${who}. ${level}. Dime distancia, desnivel, dificultad, cómo llegar y qué mirar antes de ir.`],
+      alojamiento: ['alojamiento', `Busca alojamiento en ${q.to}${when} ${who}${max}. ${level}. ${cheap ? 'Dime las opciones concretas más baratas y qué pegas tienen.' : 'Dime la mejor zona y opciones concretas de distinto precio.'}`],
+      planes: ['actividades', `¿Qué hacer en ${q.to}${when}? ${level}. ${cheap ? 'Empieza por lo que es gratis,' : 'Mezcla planes gratis y de pago,'} y di qué hay que reservar.`],
+      comida: ['actividades', `¿Dónde comer en ${q.to}? ${level}. Dame sitios concretos, qué pedir y precio por persona.`],
       transporte: ['local', `¿Cómo me muevo por ${q.to} y cómo voy del aeropuerto al centro? Compara precio y tiempo.`],
       util: ['local', `¿Qué necesito para viajar a ${q.to}${when}? Documentos, vacunas, dinero, enchufes y seguridad.`],
     }[view] as [AgentId, string];

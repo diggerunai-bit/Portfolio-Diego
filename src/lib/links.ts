@@ -1,3 +1,4 @@
+import { thrifty } from './budget';
 import type { Level } from './types';
 
 export interface Query {
@@ -42,7 +43,7 @@ export function flightLinks(q: Query): Link[] {
   const out: Link[] = [
     {
       name: 'Google Flights',
-      hint: q.level === 'mochilero' ? 'Mira el calendario de precios para mover fechas' : 'Compara aerolíneas y horarios',
+      hint: thrifty(q.level) ? 'Mira el calendario de precios para mover fechas' : 'Compara aerolíneas y horarios',
       url: `https://www.google.com/travel/flights?${qs({
         q: `${stops}${cabin}flights from ${from} to ${to}${when} for ${q.adults} adults`,
         hl: 'es',
@@ -89,7 +90,7 @@ export function stayLinks(q: Query): Link[] {
       order,
     })}`;
   const out: Link[] = [
-    { name: 'Booking', hint: max ? `Hasta ${max} ${q.currency} por noche` : 'Hoteles y apartamentos', url: booking([], 'price') },
+    { name: 'Booking', hint: max ? `Hasta ${max} ${q.currency} por noche` : thrifty(q.level) ? 'De más barato a más caro' : 'Hoteles y apartamentos', url: booking([], 'price') },
     {
       name: 'Airbnb',
       hint: max ? `Hasta ${max} ${q.currency} por noche` : 'Casas y habitaciones',
@@ -107,13 +108,13 @@ export function stayLinks(q: Query): Link[] {
       url: `https://www.google.com/travel/search?${qs({ q: `hoteles en ${q.to}`, hl: 'es', curr: q.currency })}`,
     },
   ];
-  if (q.level === 'mochilero')
+  if (thrifty(q.level))
     out.unshift({ name: 'Hostels', hint: 'Albergues con cama en dormitorio, en Booking', url: booking(['ht_id=203'], 'price') });
   return out;
 }
 
 export function activityLinks(q: Query): Link[] {
-  const free = q.level === 'mochilero' || q.level === 'medio';
+  const free = thrifty(q.level) || q.level === 'medio';
   return [
     ...(free ? [{ name: 'Free tours', hint: 'Visitas guiadas a la voluntad', url: google(`free tour ${q.to} en español`) }] : []),
     {
@@ -133,6 +134,7 @@ export function activityLinks(q: Query): Link[] {
 
 export function foodLinks(q: Query): Link[] {
   const kind = {
+    barato: 'menú del día y comida para llevar barata',
     mochilero: 'comida callejera y mercados',
     medio: 'restaurantes económicos',
     comodo: 'restaurantes recomendados',

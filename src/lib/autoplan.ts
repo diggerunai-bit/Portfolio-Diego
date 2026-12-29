@@ -1,13 +1,13 @@
 import { airport, distanceKm, fold, nearestAirport } from './airports';
 import { NetError, rate, searchCities, searchPlaces, sights, weather } from './api';
-import { money, nightGaps, nights, normalizeShares, sharesOf } from './budget';
+import { money, nightGaps, nights, normalizeShares, sharesOf, thrifty } from './budget';
 import { addDays, dayShort, daysBetween, eachDay, today } from './dates';
 import { del, emit, get, getSettings, ofTrip, put, putAll, uid } from './db';
 import { shrink } from './media';
 import { findHikes, findNature, hikeText, hikeTitle } from './outdoors';
 import { packingTemplates } from './packing';
 import { airportsFor, findFlights, findStays } from './prices';
-import { findRides, wayScore } from './routes';
+import { findRides, lastStretch, wayScore } from './routes';
 import type { Flight, Hike, Item, Kind, Leg, Level, Ride, Search, Sight, Stay, Step, StepId, Trip, Way } from './types';
 
 /* Prepara un viaje entero: busca vuelo, alojamiento y sitios, y los reparte por días como ideas del plan. */
@@ -39,6 +39,7 @@ const mins = (t: string) => +t.slice(0, 2) * 60 + +t.slice(3, 5);
 
 /** Horas a las que empezar una visita. Son orientativas: no se conocen los horarios de cada sitio. */
 const HOURS: Record<Level, string[]> = {
+  barato: ['10:00', '12:00', '16:30', '18:30'],
   mochilero: ['10:00', '12:00', '16:30', '18:30'],
   medio: ['10:00', '12:30', '17:00'],
   comodo: ['10:30', '12:30', '17:00'],
@@ -343,7 +344,7 @@ export function stayCap(trip: Trip, flightCost: number | undefined, n: number): 
   const left = trip.budget - rest - (flightCost ?? (trip.budget * s.vuelo) / 100);
   // En los niveles bajos no hace falta agotar el dinero solo porque lo haya.
   const base = (trip.budget * s.alojamiento) / 100;
-  const cap = Math.min(left, base * (trip.level === 'mochilero' ? 1 : 1.5));
+  const cap = Math.min(left, base * (thrifty(trip.level) ? 1 : 1.5));
   return Math.max(cap / n, 0);
 }
 
@@ -432,6 +433,12 @@ async function goStep(trip: Trip): Promise<Going> {
           }),
         ),
       )
+      .then(async (list) => {
+        if (trip.level !== 'barato' || !list.some((f) => f.out.left)) return list;
+        const fx = await rate('EUR', trip.currency).catch(() => 1);
+        const real = (f: Flight) => cost(f) + lastStretch(f.out.left, trip.travellers, end ? 2 : 1) * fx;
+        return [...list].sort((a, b) => real(a) - real(b));
+      })
       .catch((e: unknown) => {
         failure = e;
         return [];

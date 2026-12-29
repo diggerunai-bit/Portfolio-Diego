@@ -19,16 +19,22 @@ export const KIND_ONE: Record<Kind, string> = {
   otro: 'Otro',
 };
 
-export const LEVELS: Level[] = ['mochilero', 'medio', 'comodo', 'lujo'];
+export const LEVELS: Level[] = ['barato', 'mochilero', 'medio', 'comodo', 'lujo'];
 export const LEVEL_LABEL: Record<Level, string> = {
+  barato: 'Lo más barato',
   mochilero: 'Mochilero',
   medio: 'Medio',
   comodo: 'Cómodo',
   lujo: 'Lujo',
 };
 
+/** El nivel dicho en una frase, para los asistentes. */
+export const levelText = (l: Level) => (l === 'barato' ? 'Quiero gastar lo mínimo posible' : `Nivel ${LEVEL_LABEL[l].toLowerCase()}`);
+export const thrifty = (l: Level) => l === 'barato' || l === 'mochilero';
+
 /** Reparto orientativo del presupuesto (%). Es un punto de partida que se puede ajustar en cada viaje. */
 export const DEFAULT_SHARES: Record<Level, Record<Kind, number>> = {
+  barato: { vuelo: 36, alojamiento: 26, transporte: 8, comida: 19, actividad: 4, otro: 7 },
   mochilero: { vuelo: 32, alojamiento: 22, transporte: 10, comida: 20, actividad: 9, otro: 7 },
   medio: { vuelo: 28, alojamiento: 32, transporte: 8, comida: 18, actividad: 9, otro: 5 },
   comodo: { vuelo: 25, alojamiento: 38, transporte: 7, comida: 17, actividad: 9, otro: 4 },

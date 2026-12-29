@@ -17,6 +17,7 @@ Si la publicación falla con un aviso sobre reglas del entorno `github-pages`, a
 
 Al crear un viaje se pone el destino, las fechas, el presupuesto y unos apuntes con lo que se quiere hacer. **Crear y buscar todo** compara cómo llegar (avión, tren, autobús y coche), encuentra alojamiento dentro del presupuesto, elige qué ver, lo reparte por días y hace la maleta.
 
+- **Presupuesto**: una cifra, con cuatro niveles, o **Lo más barato posible**. Con esta segunda opción solo cuenta el precio: el vuelo, tren o autobús que menos cueste (sumando el último tramo si deja lejos) y el alojamiento más barato que tenga trivago, también compartiendo habitación si vais varios. El tope pasa a ser opcional.
 - **Cómo ir**: con «Da igual» propone lo que mejor equilibra precio y tiempo para el nivel del viaje. También se puede fijar avión, tren, bus o coche. Se sale de la ciudad puesta en Ajustes o, si no hay, de la del aeropuerto.
 - **Qué planes**: «Mezcla» reserva más o menos uno de cada tres días enteros para una ruta señalizada; «Naturaleza», todos los que pueda, y completa con parajes cercanos. Las rutas difíciles se enseñan, pero no se añaden solas.
 
