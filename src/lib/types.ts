@@ -131,7 +131,14 @@ export interface Settings {
   currency: string;
   origin?: string;
   apiKey?: string;
+  /** `auto` elige modelo y esfuerzo en cada pregunta; si no, el modelo fijo. */
+  engine: string;
+}
+
+/** Modelo y esfuerzo con los que se atiende un mensaje. */
+export interface Route {
   model: string;
+  effort: 'low' | 'medium';
 }
 
 /** Cambio hecho por un asistente, con lo necesario para deshacerlo. */
@@ -149,13 +156,17 @@ export interface ChatTurn {
   actions?: AgentAction[];
   attachments?: string[];
   error?: string;
+  /** Quién ha respondido y cuánto ha costado, en dólares. */
+  by?: Route;
+  cost?: number;
+  /** Mensajes que tenía `Chat.api` antes de este turno. */
+  from?: number;
 }
 
 export interface Chat {
   id: string;
   agent: AgentId;
   tripId?: string;
-  model: string;
   /** Fijos durante toda la conversación: la API rechaza un historial cuyo principio cambia. */
   system: string;
   toolsVersion: number;

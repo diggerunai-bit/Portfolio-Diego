@@ -1,5 +1,7 @@
 import { strToU8, zipSync } from 'fflate';
+import type Anthropic from '@anthropic-ai/sdk';
 import { describe, expect, it } from 'vitest';
+import { better, costOf, DIFFICULTIES, MODELS, ROUTES, sortQuestion } from './models';
 import airportsJson from '../data/airports.json';
 import { parseNumber } from '../ui/base';
 import { rank, type Airport } from './airports';
@@ -141,5 +143,36 @@ describe('guías', () => {
     expect(wikiToMarkdown('Intro.\n\n== Llegar ==\n\n=== En avión ===\nHay aeropuerto.\n\n== Dormir ==\n\n\n== Comer ==\nBien.\n\n== Vacío ==')).toBe(
       'Intro.\n\n### En avión\n\nHay aeropuerto.\n\n## Comer\n\nBien.',
     );
+  });
+});
+
+describe('modelo automático', () => {
+  const sort = async (reply: unknown) => {
+    const client = { messages: { create: async () => { if (reply instanceof Error) throw reply; return reply; } } } as unknown as Anthropic;
+    return sortQuestion(client, { agent: 'vuelos', text: 'Hola', files: 0 }, new AbortController().signal);
+  };
+  const said = (text: string) => ({ model: 'claude-haiku-5-5', stop_reason: 'end_turn', content: [{ type: 'text', text }], usage: { input_tokens: 700, output_tokens: 10 } });
+
+  it('usa el nivel que decide Haiku y cuenta lo que cuesta', async () => {
+    const r = await sort(said('{"nivel":"compleja"}'));
+    expect(r.level).toBe('compleja');
+    expect(r.cost).toBeCloseTo(0.000075, 9);
+  });
+  it('si no se entiende o falla, la trata como una consulta', async () => {
+    for (const x of [said('hola'), said('{"nivel":"otra"}'), new Error('sin red')]) expect((await sort(x)).level).toBe('consulta');
+  });
+  it('cada nivel cuesta igual o más que el anterior', () => {
+    const price = DIFFICULTIES.map((l) => MODELS.find((m) => m.id === ROUTES[l].model)!.out);
+    expect(price).toEqual([...price].sort((a, b) => a - b));
+  });
+  it('repetir sube un escalón y se acaba en el más capaz', () => {
+    expect(better('claude-haiku-5-5')?.model).toBe('claude-sonnet-5-6');
+    expect(better('claude-sonnet-5-6')?.model).toBe('claude-opus-5-6');
+    expect(better('claude-opus-5-6')).toBeUndefined();
+  });
+  it('calcula el coste con caché, búsquedas y conversaciones largas', () => {
+    expect(costOf('claude-sonnet-5-6', { input_tokens: 1000, cache_read_input_tokens: 10000, output_tokens: 1000 })).toBeCloseTo(0.013, 9);
+    expect(costOf('claude-haiku-5-5', { input_tokens: 200_000, output_tokens: 1000 })).toBeCloseTo(0.1025, 9);
+    expect(costOf('claude-haiku-5-5', { input_tokens: 0, output_tokens: 0, server_tool_use: { web_search_requests: 3, web_fetch_requests: 0 } })).toBeCloseTo(0.03, 9);
   });
 });

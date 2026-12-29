@@ -1,6 +1,7 @@
 import { Download, ExternalLink, Upload } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { MODELS, testKey } from '../lib/agents';
+import { testKey } from '../lib/agents';
+import { MODELS } from '../lib/models';
 import { currencies, currencyName } from '../lib/api';
 import { exportBackup, importBackup } from '../lib/backup';
 import { today } from '../lib/dates';
@@ -121,8 +122,16 @@ export function SettingsScreen({ query }: { query: URLSearchParams }) {
         </div>
         <KeyForm saved={s.apiKey} />
         <div style={{ marginTop: 16 }}>
-          <Field label="Modelo" hint="Se aplica a las conversaciones nuevas.">
-            <select value={s.model} onChange={(e) => void saveSettings({ model: e.target.value })}>
+          <Field
+            label="Modelo"
+            hint={
+              s.engine === 'auto'
+                ? 'En cada pregunta usa lo más barato que la resuelva bien: Haiku para casi todo y Sonnet para itinerarios, visados y lo que pide más cuidado.'
+                : 'Todas las preguntas irán a este modelo.'
+            }
+          >
+            <select value={s.engine} onChange={(e) => void saveSettings({ engine: e.target.value })}>
+              <option value="auto" label="Automático · Gasta lo mínimo" />
               {MODELS.map((m) => (
                 <option key={m.id} value={m.id} label={`${m.name} · ${m.hint}`} />
               ))}
@@ -244,12 +253,22 @@ function KeyForm({ saved }: { saved?: string }) {
         toast('Asistentes conectados');
       }}
     >
+      <p>Los planes Max, Ultra y Team de Claude incluyen crédito mensual que puedes gastar aquí:</p>
+      <ol>
+        <li>
+          En el navegador, escribe <b>claude.ai/settings/billing</b>. En «API credits» (créditos de API), vincula tu consola de Claude.
+        </li>
+        <li>
+          Crea una clave en esa misma consola:{' '}
+          <a className="link" href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener noreferrer">
+            abrir la consola <ExternalLink size={14} aria-hidden />
+          </a>
+        </li>
+        <li>Pégala aquí abajo.</li>
+      </ol>
       <p>
-        Crea una clave en la consola de Claude, ponle un límite de gasto mensual y pégala aquí. Es una cuenta aparte de la app de Claude y se paga por uso.
+        Los planes Free y Pro no lo incluyen: hay que comprar saldo en la consola. Si dejas apagada la recarga automática, al acabarse el crédito los asistentes se paran y no se cobra nada más.
       </p>
-      <a className="link" href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener noreferrer">
-        Abrir la consola de Claude <ExternalLink size={14} aria-hidden />
-      </a>
       <Field label="Clave">
         <input
           type="password"

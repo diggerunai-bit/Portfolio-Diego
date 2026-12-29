@@ -4,30 +4,10 @@ import { rate as fxRate, searchCities } from './api';
 import { KIND_LABEL, LEVEL_LABEL, money, nightlyCap, nights, summarize } from './budget';
 import { dayLong, today } from './dates';
 import { del, emit, get, getSettings, ofTrip, put, putAll, uid } from './db';
-import type { AgentAction, AgentId, Chat, ChatTurn, Check, Expense, Item, Trip } from './types';
+import { better, costOf, ROUTES, sortQuestion } from './models';
+import type { AgentAction, AgentId, Chat, ChatTurn, Check, Expense, Item, Route, Trip } from './types';
 
 type Beta = Anthropic.Beta.Messages.BetaMessageParam;
-
-/* ---------- Modelos ---------- */
-
-export const MODELS = [
-  { id: 'claude-opus-5-6', name: 'Opus 5.6', hint: 'El más capaz', in: 4, out: 20, cache: 0.2 },
-  { id: 'claude-sonnet-5-6', name: 'Sonnet 5.6', hint: 'Equilibrado, la mitad de precio', in: 2, out: 10, cache: 0.1 },
-  { id: 'claude-haiku-5-5', name: 'Haiku 5.5', hint: 'Rápido y muy barato', in: 0.1, out: 0.5, cache: 0.01 },
-] as const;
-
-/** Coste aproximado en dólares, con los precios publicados por Anthropic. */
-function costOf(model: string, u: Anthropic.Beta.Messages.BetaUsage): number {
-  const m = MODELS.find((x) => x.id === model) ?? MODELS[0];
-  return (
-    (u.input_tokens * m.in +
-      (u.cache_creation_input_tokens ?? 0) * m.in * 1.25 +
-      (u.cache_read_input_tokens ?? 0) * m.cache +
-      u.output_tokens * m.out) /
-      1e6 +
-    (u.server_tool_use?.web_search_requests ?? 0) * 0.01
-  );
-}
 
 /* ---------- Asistentes ---------- */
 
@@ -103,7 +83,8 @@ const BASE = `Trabajas dentro de Bitácora, una app de viajes para el móvil. Ha
 Cómo respondes
 - Empieza por la respuesta. Se lee en una pantalla pequeña: párrafos cortos, listas breves y tablas de tres columnas como máximo.
 - Cuando compares opciones, cubre varios presupuestos (por ejemplo ahorro, medio y cómodo) salvo que te pidan uno concreto.
-- Los precios, horarios, disponibilidad y requisitos legales cambian: búscalos en la web, di de cuándo es el dato y enlaza la fuente. Si no encuentras un precio, dilo y da un rango marcado como estimación. No inventes hoteles, vuelos, precios ni enlaces.
+- Lo que sabes acaba bastante antes de la fecha de hoy. Precios, horarios, disponibilidad, rutas y requisitos legales pueden haber cambiado: búscalos en la web antes de responder aunque creas saberlos, di de cuándo es el dato y enlaza la fuente. Si no encuentras un precio, dilo y da un rango marcado como estimación. No inventes hoteles, vuelos, precios ni enlaces.
+- Cada búsqueda le cuesta dinero a la persona. Junta lo que necesites en pocas búsquedas y no busques lo que no cambia con el tiempo.
 - No puedes reservar ni pagar. Explica dónde hacerlo.
 
 Cómo usas el viaje
@@ -325,7 +306,7 @@ const TOOLS: Record<string, Tool> = {
 };
 
 /** Súbelo cuando cambie algo en TOOLS o en los `prompt`: las conversaciones antiguas se adaptan solas. */
-const TOOLS_VERSION = 1;
+const TOOLS_VERSION = 2;
 
 const toolDefs = (): Anthropic.Beta.Messages.BetaToolUnion[] => [
   ...Object.entries(TOOLS).map(([name, t]): Anthropic.Beta.Messages.BetaTool => {
@@ -337,7 +318,7 @@ const toolDefs = (): Anthropic.Beta.Messages.BetaToolUnion[] => [
       eager_input_streaming: true,
     };
   }),
-  { type: 'web_search_20260318', name: 'web_search', max_uses: 8, allowed_callers: ['direct'] },
+  { type: 'web_search_20260318', name: 'web_search', max_uses: 5, allowed_callers: ['direct'] },
 ];
 
 async function runTool(name: string, input: unknown, ctx: Ctx): Promise<{ content: string; is_error?: boolean }> {
@@ -373,9 +354,8 @@ async function context(tripId?: string): Promise<string> {
 /* ---------- Conversación ---------- */
 
 export async function newChat(agentId: AgentId, tripId?: string): Promise<Chat> {
-  const s = await getSettings();
   return {
-    id: uid(), agent: agentId, tripId, model: s.model, system: `${agent(agentId).prompt}\n\n${BASE}`, toolsVersion: TOOLS_VERSION,
+    id: uid(), agent: agentId, tripId, system: `${agent(agentId).prompt}\n\n${BASE}`, toolsVersion: TOOLS_VERSION,
     api: [], turns: [], cost: 0, updatedAt: Date.now(),
   };
 }
@@ -420,7 +400,7 @@ const paint = () => {
 
 function explain(e: unknown): string {
   if (e instanceof Anthropic.APIError && (e.status === 402 || /credit balance|billing/i.test(e.message)))
-    return 'No queda saldo en tu cuenta de la consola de Claude. Añade crédito allí y vuelve a intentarlo.';
+    return 'No queda crédito en tu consola de Claude. Si viene con tu plan, se renueva cada mes; si no, añade saldo allí y vuelve a intentarlo.';
   if (e instanceof Anthropic.AuthenticationError) return 'La clave de IA no es válida. Revísala en Ajustes.';
   if (e instanceof Anthropic.PermissionDeniedError) return 'Tu clave no tiene permiso para usar este modelo. Prueba con otro en Ajustes.';
   if (e instanceof Anthropic.NotFoundError) return 'Este modelo no está disponible para tu cuenta. Elige otro en Ajustes.';
@@ -433,9 +413,10 @@ function explain(e: unknown): string {
 
 const hasCall = (content: Anthropic.Beta.Messages.BetaContentBlock[]) => content.some((b) => b.type === 'tool_use');
 
-export async function send(l: Live, text: string, files: Attachment[] = []): Promise<void> {
+/** `fixed` obliga a usar un modelo concreto en este mensaje. */
+export async function send(l: Live, text: string, files: Attachment[] = [], fixed?: Route): Promise<void> {
   if (l.busy) return;
-  const { apiKey } = await getSettings();
+  const { apiKey, engine } = await getSettings();
   if (!apiKey) return;
   const { chat } = l;
   const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true });
@@ -443,7 +424,12 @@ export async function send(l: Live, text: string, files: Attachment[] = []): Pro
   l.busy = true;
   l.abort = new AbortController();
   l.status = 'Pensando…';
-  const reply: ChatTurn = { role: 'assistant', text: '', searches: [], sources: [], actions: [] };
+  const reply: ChatTurn = { role: 'assistant', text: '', searches: [], sources: [], actions: [], cost: 0, from: chat.api.length };
+  const previous = chat.turns.at(-1)?.text;
+  const spend = (usd: number) => {
+    reply.cost! += usd;
+    chat.cost += usd;
+  };
   chat.turns.push({ role: 'user', text, attachments: files.map((f) => f.name) }, reply);
   chat.updatedAt = Date.now();
   await put('chats', chat);
@@ -468,31 +454,40 @@ export async function send(l: Live, text: string, files: Attachment[] = []): Pro
     chat.toolsVersion = TOOLS_VERSION;
     chat.dropThinking = true;
   }
-  const haiku = chat.model.startsWith('claude-haiku');
   const tools = toolDefs();
   let retries = 0;
 
   try {
+    let route: Route = fixed ?? { model: engine, effort: 'medium' };
+    const auto = !fixed && engine === 'auto';
+    if (auto) {
+      const q = await sortQuestion(client, { agent: chat.agent, text, previous, files: files.length }, l.abort.signal);
+      spend(q.cost);
+      route = ROUTES[q.level];
+    }
     for (let step = 0; step < 24; ) {
       const before = reply.text;
+      const haiku = route.model.startsWith('claude-haiku');
+      reply.by = route;
+      const betas = [
+        ...(haiku ? [] : ['server-side-fallback-2026-07-01' as const]),
+        ...(chat.dropThinking ? ['thinking-binding-controls-2026-08-01' as const] : []),
+      ];
       const stream = client.beta.messages.stream(
         {
-          model: chat.model,
+          model: route.model,
           max_tokens: 32000,
           system: chat.system,
           tools,
           messages: history,
           cache_control: { type: 'ephemeral' },
-          output_config: { effort: 'medium' },
+          output_config: { effort: route.effort },
           thinking: chat.dropThinking
             ? { type: 'adaptive', block_binding: { prefix_mismatch_behavior: 'drop_block' } }
             : { type: 'adaptive' },
           // Si el modelo elegido declina por error una pregunta legítima, responde otro dentro de la misma llamada.
           ...(haiku ? {} : { fallbacks: 'default' as const }),
-          betas: [
-            ...(haiku ? [] : ['server-side-fallback-2026-07-01' as const]),
-            ...(chat.dropThinking ? ['thinking-binding-controls-2026-08-01' as const] : []),
-          ],
+          ...(betas.length ? { betas } : {}),
         },
         { signal: l.abort.signal },
       );
@@ -529,7 +524,7 @@ export async function send(l: Live, text: string, files: Attachment[] = []): Pro
         continue;
       }
       step++;
-      chat.cost += costOf(chat.model, msg.usage);
+      spend(costOf(route.model, msg.usage));
 
       for (const b of msg.content) {
         if (b.type === 'server_tool_use' && b.name === 'web_search') {
@@ -555,6 +550,12 @@ export async function send(l: Live, text: string, files: Attachment[] = []): Pro
         history.push({ role: 'user', content: results });
         l.status = 'Pensando…';
         paint();
+        continue;
+      }
+      // Haiku no tiene respaldo en el servidor: si declina por error una pregunta legítima, contesta el modelo siguiente, que sí lo tiene.
+      if (msg.stop_reason === 'refusal' && auto && haiku) {
+        reply.text = before;
+        route = ROUTES.compleja;
         continue;
       }
       if (msg.stop_reason === 'refusal') throw new Error('El asistente no puede ayudar con esta petición. Prueba a plantearla de otra forma.');
@@ -586,6 +587,28 @@ export async function retry(l: Live) {
   if (!canRetry(l)) return;
   const [q] = l.chat.turns.splice(-2);
   await send(l, q!.text);
+}
+
+/** La última respuesta se puede repetir con un modelo mejor si no ha tocado el viaje ni depende de adjuntos. */
+export const canImprove = (l: Live) => {
+  const [q, a] = l.chat.turns.slice(-2);
+  return !l.busy && !!a?.text && !a.error && !a.actions?.length && !q?.attachments?.length && a.from !== undefined && !!a.by && !!better(a.by.model);
+};
+/** Si el segundo intento falla, se queda la respuesta que había y devuelve el motivo. */
+export async function improve(l: Live): Promise<string | undefined> {
+  if (!canImprove(l)) return;
+  const { chat } = l;
+  const old = { api: chat.api, turns: chat.turns.slice(-2) };
+  const [q, a] = old.turns;
+  chat.api = chat.api.slice(0, a!.from);
+  chat.turns.splice(-2);
+  await send(l, q!.text, [], better(a!.by!.model));
+  const now = chat.turns.at(-1)!;
+  if (!now.error || now.actions?.length) return;
+  chat.api = old.api;
+  chat.turns.splice(-2, 2, ...old.turns);
+  await put('chats', chat);
+  return now.error;
 }
 
 export async function undoAction(chat: Chat, a: AgentAction) {

@@ -15,7 +15,17 @@ Si la publicación falla con un aviso sobre reglas del entorno `github-pages`, a
 
 ## Asistentes de IA
 
-Usan la API de Claude con tu propia clave, que se crea en la [consola de Claude](https://platform.claude.com/settings/keys) y se pega en **Ajustes**. Se paga por uso, aparte de la suscripción a la app de Claude. Conviene fijar un límite de gasto mensual en la consola.
+Usan la API de Claude con tu propia clave, que se crea en la [consola de Claude](https://platform.claude.com/settings/keys) y se pega en **Ajustes**. Los planes Max, Ultra y Team incluyen [crédito mensual de API](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers): se activa en `claude.ai/settings/billing` vinculando la consola donde está la clave. Con los planes Free y Pro hay que comprar saldo en la consola. Una app externa no puede gastar el uso normal de la suscripción.
+
+En modo **Automático**, Haiku clasifica cada pregunta y la app usa lo más barato que la resuelva bien (`src/lib/models.ts`):
+
+| Pregunta | Modelo | Esfuerzo |
+| --- | --- | --- |
+| Sencilla: frases, apuntar gastos, datos del viaje | Haiku 5.5 | bajo |
+| Consulta: precios, vuelos, zonas, horarios | Haiku 5.5 | medio |
+| Compleja: itinerarios, presupuesto entero, visados, salud | Sonnet 5.6 | medio |
+
+Debajo de cada respuesta se ve el modelo y el coste aproximado, y se puede repetir con un modelo mejor. En Ajustes se puede fijar un modelo.
 
 La clave se guarda en el móvil, solo se envía a la API de Anthropic y no se incluye en las copias de seguridad. No la escribas nunca en este repositorio.
 

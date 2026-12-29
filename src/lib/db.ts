@@ -112,7 +112,7 @@ export const DEFAULTS: Settings = {
   style: 'portada',
   theme: 'auto',
   currency: 'EUR',
-  model: 'claude-opus-5-6',
+  engine: 'auto',
 };
 export const getSettings = async (): Promise<Settings> => ({ ...DEFAULTS, ...(await get('settings', 'app')) });
 export const saveSettings = async (patch: Partial<Settings>) =>

@@ -1,8 +1,9 @@
 import { ArrowLeft, ArrowUp, ChevronRight, FileText, Globe, KeyRound, Paperclip, Square, Trash2, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { agent, AGENTS, canRetry, dropChat, liveChat, MODELS, newChat, openChat, retry, send, stopChat, undoAction, type Attachment, type Live } from '../lib/agents';
+import { agent, AGENTS, canImprove, canRetry, dropChat, improve, liveChat, newChat, openChat, retry, send, stopChat, undoAction, type Attachment, type Live } from '../lib/agents';
 import { all, get, put, useLive, useSettings } from '../lib/db';
 import { shrink } from '../lib/media';
+import { modelName } from '../lib/models';
 import type { AgentId, ChatTurn } from '../lib/types';
 import { Empty, go, Md, toast, TripPicker } from '../ui/base';
 import { sortTrips } from './Trips';
@@ -27,7 +28,7 @@ export function Agents({ query }: { query: URLSearchParams }) {
       {!settings.apiKey && (
         <div className="card" style={{ marginBottom: 20 }}>
           <h3>Falta conectar la IA</h3>
-          <p>Los asistentes usan tu propia clave de Claude. Se paga por uso, aparte de cualquier suscripción, y se guarda solo en este móvil.</p>
+          <p>Los asistentes funcionan con tu clave de Claude, que se guarda solo en este móvil. Los planes Max, Ultra y Team incluyen crédito mensual para esto.</p>
           <div className="row-btns">
             <a className="btn primary" href="#/ajustes?ver=ia">
               <KeyRound size={17} /> Conectar
@@ -131,7 +132,6 @@ export function ChatScreen({ id, agentId, tripId }: { id?: string; agentId?: Age
   if (!l || !settings) return null;
   const { chat } = l;
   const a = agent(chat.agent);
-  const model = MODELS.find((m) => m.id === chat.model)?.name ?? chat.model;
 
   const submit = async (value = text) => {
     const t = value.trim() || (files.length ? 'Lee este archivo y dime qué contiene.' : '');
@@ -176,7 +176,7 @@ export function ChatScreen({ id, agentId, tripId }: { id?: string; agentId?: Age
           <b>
             {a.emoji} {a.name}
           </b>
-          <small>{[trip ? trip.title : 'Sin viaje', model, chat.cost > 0 && `aprox. ${usd(chat.cost)}`].filter(Boolean).join(' · ')}</small>
+          <small>{[trip ? trip.title : 'Sin viaje', chat.cost > 0 && `aprox. ${usd(chat.cost)}`].filter(Boolean).join(' · ')}</small>
         </span>
       </header>
       <div
@@ -291,6 +291,23 @@ function Reply({ t, live, last }: { t: ChatTurn; live: Live; last: boolean }) {
         <p className="failed" role="alert">
           {t.error}
         </p>
+      )}
+      {!busy && t.by && (
+        <div className="by">
+          <small>{[modelName(t.by.model), t.by.effort === 'low' ? 'esfuerzo bajo' : 'esfuerzo medio', !!t.cost && usd(t.cost)].filter(Boolean).join(' · ')}</small>
+          {last && canImprove(live) && (
+            <button
+              type="button"
+              onClick={() =>
+                void improve(live).then((e) => {
+                  if (e) toast(e);
+                })
+              }
+            >
+              Repetir con un modelo mejor
+            </button>
+          )}
+        </div>
       )}
       {t.error && last && canRetry(live) && (
         <button type="button" className="btn sm" style={{ justifySelf: 'start' }} onClick={() => void retry(live)}>

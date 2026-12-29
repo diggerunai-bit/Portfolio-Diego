@@ -557,6 +557,8 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 .sources { font-size: 14px; color: var(--ink-2); }
 .sources summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; gap: 6px; }
 .sources a { display: block; padding: 7px 0; color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.by { display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; color: var(--ink-2); font-size: 13.5px; }
+.by button { min-height: 40px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 .failed { background: var(--bad-soft); color: var(--bad); border-radius: var(--r); padding: 11px 14px; font-size: 15px; }
 .composer { padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); display: grid; gap: 8px; }
 .composer-row { display: flex; align-items: flex-end; gap: 6px; }
@@ -568,6 +570,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 
 .card { background: var(--soft); border-radius: var(--r-lg); padding: 18px; display: grid; gap: 12px; }
 .card p { font-size: 15px; }
+.card ol { font-size: 15px; margin: 0; padding-left: 22px; display: grid; gap: 8px; list-style: decimal; overflow-wrap: anywhere; }
 .card .row-btns .btn:not(.primary) { background: var(--bg); }
 
 /* ---------- Buscar ---------- */
