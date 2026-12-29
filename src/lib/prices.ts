@@ -10,7 +10,7 @@ import type { Flight, Leg, Level, Stay } from './types';
  * Las condiciones de Kiwi.com no permiten el uso comercial.
  */
 export const KIWI = 'https://mcp.kiwi.com';
-export const LASTMINUTE = 'https://mcp.lastminute.com/mcp';
+const LASTMINUTE = 'https://mcp.lastminute.com/mcp';
 const TRIVAGO = 'https://mcp.trivago.com/mcp';
 
 interface ToolResult {
@@ -301,10 +301,21 @@ export function readStays(r: ToolResult, q: Pick<StayQuery, 'lat' | 'lon' | 'fro
   });
 }
 
-/** Ordenados del más al menos recomendable. `over`: no había nada por debajo del tope. */
+/**
+ * La primera vez que se le pregunta por unas fechas, trivago reúne los precios sobre la marcha, tarda unos ocho segundos
+ * y contesta con lo que tenga: faltan hoteles, casi siempre alguno más barato. Al repetir ya está todo, y no cambia.
+ * Sin esto, el mismo viaje sale a un precio la primera vez y a otro la siguiente.
+ */
+export async function settled<T>(once: () => Promise<T>, cold = 4000): Promise<T> {
+  const at = Date.now();
+  const first = await once();
+  return Date.now() - at < cold ? first : once().catch(() => first);
+}
+
 /** Lo ya preguntado a trivago en esta misma búsqueda, para no repetirlo. Es quien más tarda, así que se empieza antes de saber cómo se llega. */
 export type StayMemo = Map<string, { max?: number; list: Promise<Stay[]> }[]>;
 
+/** Ordenados del más al menos recomendable. `over`: no había nada por debajo del tope. */
 export async function findStays(q: StayQuery, memo: StayMemo = new Map()): Promise<{ list: Stay[]; over: boolean }> {
   const currency = TRIVAGO_CURRENCIES.includes(q.currency) ? q.currency : 'EUR';
   const fx = await rate(currency, q.currency);
@@ -330,17 +341,16 @@ export async function findStays(q: StayQuery, memo: StayMemo = new Map()): Promi
     one.list.catch(() => asked.splice(asked.indexOf(one), 1));
     return one.list;
   };
-  const ask = async (max: number | undefined, stars: object | undefined, rooms: number) =>
-    readStays(
-      await callTool(TRIVAGO, 'trivago', 'trivago-accommodation-radius-search', {
+  const ask = async (max: number | undefined, stars: object | undefined, rooms: number) => {
+    const once = () =>
+      callTool(TRIVAGO, 'trivago', 'trivago-accommodation-radius-search', {
         latitude: q.lat, longitude: q.lon, arrival: q.from, departure: q.to, adults: q.adults, rooms,
         country: 'ES', currency, language: 'ES_ES',
         ...(stars ? { hotel_rating: stars } : {}),
         ...(max ? { price_range: { budgetType: 'PRICE_PER_NIGHT', maxPrice: max } } : {}),
-      }),
-      q,
-      fx,
-    );
+      });
+    return readStays(await settled(once), q, fx);
+  };
   if (q.level === 'barato') {
     // trivago no ordena por precio, pero sí pone tope: se baja al precio más bajo visto hasta que no sale nada menor.
     const lowest = async (rooms: number) => {

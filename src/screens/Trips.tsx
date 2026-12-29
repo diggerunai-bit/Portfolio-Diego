@@ -7,7 +7,6 @@ import { countdown, dayShort, phase, rangeLabel } from '../lib/dates';
 import { all, get, put, uid, useLive, useSettings } from '../lib/db';
 import { addDemo } from '../lib/demo';
 import { planTrip } from '../lib/autoplan';
-import { cityOf } from '../lib/links';
 import { setCover } from '../lib/media';
 import { Wants } from './Prepare';
 import type { Level, Trip } from '../lib/types';
@@ -112,23 +111,28 @@ export function TripSheet({ trip, onClose }: { trip?: Trip; onClose: () => void 
   if (!settings) return null;
   const up = (p: Partial<Trip>) => set((x) => ({ ...x, ...p }));
   const cheap = t.level === 'barato';
+  /** El viaje tal como quedaría: con esto se miran los precios y con esto se guarda. */
+  const draft = {
+    ...(trip ?? { id: '', createdAt: 0, origin: settings.origin }),
+    ...t,
+    currency: t.currency ?? settings.currency,
+    level: t.level ?? 'medio',
+    travellers: t.travellers || 1,
+    end: t.end || t.start,
+  } as Trip;
 
   const save = async (search = false) => {
     const destination = t.destination?.trim();
     if (!destination) return setError('Escribe el destino para poder guardar el viaje.');
     if (t.start && t.end && t.end < t.start) return setError('La vuelta no puede ser antes de la ida.');
     const row: Trip = {
-      ...(trip ?? { id: uid(), createdAt: Date.now(), origin: settings.origin }),
-      ...t,
+      ...draft,
+      ...(trip ? {} : { id: uid(), createdAt: Date.now() }),
       title: t.title?.trim() || destination,
       destination,
       emoji: t.emoji || '🧳',
-      currency: t.currency ?? settings.currency,
-      level: t.level ?? 'medio',
-      travellers: t.travellers || 1,
-      end: t.end || t.start,
       wishes: t.wishes?.trim() || undefined,
-    } as Trip;
+    };
     await put('trips', row);
     onClose();
     if (!trip) {
@@ -183,20 +187,6 @@ export function TripSheet({ trip, onClose }: { trip?: Trip; onClose: () => void 
         <Field label="Viajeros">
           <NumberInput value={t.travellers} onChange={(n) => up({ travellers: n && Math.max(1, Math.round(n)) })} />
         </Field>
-        <DatesField
-          start={t.start}
-          end={t.end}
-          onChange={({ start, end }) => up({ start, end })}
-          query={
-            t.lat !== undefined && t.lon !== undefined && t.destination
-              ? {
-                  name: cityOf(t.destination), lat: t.lat, lon: t.lon, origin: t.origin ?? (trip ? undefined : settings.origin), airport: t.airport,
-                  adults: Math.min(t.travellers || 1, 9), level: t.level ?? 'medio', currency: t.currency ?? settings.currency, by: t.by,
-                }
-              : undefined
-          }
-          missing={t.destination?.trim() ? 'Elige el destino de la lista que sale al escribirlo y te digo qué días sale más barato.' : undefined}
-        />
         <div className="field">
           <span className="field-label">Presupuesto</span>
           <Seg<'cifra' | 'barato'>
@@ -233,6 +223,13 @@ export function TripSheet({ trip, onClose }: { trip?: Trip; onClose: () => void 
             />
           </div>
         )}
+        {/* Después de lo que cambia el precio, para que el calendario ya lo tenga en cuenta. */}
+        <DatesField
+          trip={draft}
+          ready={!!t.destination?.trim() && t.lat !== undefined && t.lon !== undefined}
+          missing={t.destination?.trim() ? 'Elige el destino de la lista que sale al escribirlo y te digo qué días sale más barato.' : undefined}
+          onChange={({ start, end }) => up({ start, end })}
+        />
         <Wants value={t} onChange={up} />
         <div className="cols">
           <Field label="Aeropuerto de salida">

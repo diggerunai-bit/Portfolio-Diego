@@ -6,7 +6,7 @@ import { del, emit, get, getSettings, ofTrip, put, putAll, uid } from './db';
 import { shrink } from './media';
 import { findHikes, findNature, hikeText, hikeTitle } from './outdoors';
 import { packingTemplates } from './packing';
-import { airportsFor, findFlights, findStays, varied, type StayMemo } from './prices';
+import { airportsFor, findFlights, findStays, varied, type StayMemo, type StayQuery } from './prices';
 import { findRides, lastStretch, wayScore } from './routes';
 import { videosFor } from './videos';
 import { confirmTours, findTours, pickTours, sureOnly, TIP, tourCost, tourLink, type TourDay, type TourPick } from './tours';
@@ -461,11 +461,16 @@ export function goCap(trip: Trip): number | undefined {
   return trip.budget && vuelo ? (trip.budget * vuelo) / 100 : undefined;
 }
 
-type Going = { step: Step; flights: Flight[]; rides: Ride[]; way?: Way };
-async function goStep(trip: Trip): Promise<Going> {
-  const none = (state: Step['state'], text: string): Going => ({ step: { state, text }, flights: [], rides: [] });
-  if ((await mine(trip.id)).some((i) => (i.kind === 'vuelo' || i.kind === 'transporte') && i.date === trip.start)) return none('hecho', 'Ya tienes cómo llegar en tu plan');
-  if (trip.start! < today()) return none('falta', 'El viaje ya ha empezado');
+interface Ways {
+  flights: Flight[];
+  rides: Ride[];
+  best?: Arrival;
+  /** Por qué no hay nada que buscar. */
+  none?: Step;
+}
+/** Busca cómo llegar y elige, sin tocar el plan. */
+async function lookWays(trip: Trip): Promise<Ways> {
+  const none = (state: Step['state'], text: string): Ways => ({ none: { state, text }, flights: [], rides: [] });
   const from = await startPoint(trip);
   if (!from) return none('falta', 'Falta el aeropuerto o la ciudad de salida');
   const km = distanceKm(from.lat, from.lon, trip.lat!, trip.lon!);
@@ -511,8 +516,18 @@ async function goStep(trip: Trip): Promise<Going> {
   const [flights, rides] = await Promise.all([flying(), riding()]);
   const list = arrivals(flights, rides);
   const best = pickArrival(trip, list, list.length > 1 ? await rate('EUR', trip.currency).catch(() => 1) : 1, cap);
+  if (!best && failure) throw failure;
+  return { flights, rides, best };
+}
+
+type Going = { step: Step; flights: Flight[]; rides: Ride[]; way?: Way };
+async function goStep(trip: Trip, seen?: Promise<Ways>): Promise<Going> {
+  const none = (state: Step['state'], text: string): Going => ({ step: { state, text }, flights: [], rides: [] });
+  if ((await mine(trip.id)).some((i) => (i.kind === 'vuelo' || i.kind === 'transporte') && i.date === trip.start)) return none('hecho', 'Ya tienes cómo llegar en tu plan');
+  if (trip.start! < today()) return none('falta', 'El viaje ya ha empezado');
+  const { flights, rides, best, none: why } = await (seen?.catch(() => lookWays(trip)) ?? lookWays(trip));
+  if (why) return none(why.state, why.text);
   if (!best) {
-    if (failure) throw failure;
     await replace(trip, ['vuelo', 'transporte'], []);
     return none('falta', 'No encuentro cómo llegar en esas fechas');
   }
@@ -544,35 +559,42 @@ const thumb = async (s: Stay): Promise<Stay> => {
   }
 };
 
+/** Lo que se pregunta para dormir esas noches, sabiendo lo que cuesta llegar. */
+export function stayQuery(trip: Trip, from: string, to: string, paid?: number): StayQuery {
+  const n = daysBetween(from, to);
+  const cap = stayCap(trip, paid, n);
+  return {
+    lat: trip.lat!, lon: trip.lon!, from, to, nights: n, adults: trip.travellers, level: trip.level, currency: trip.currency,
+    cap: cap === undefined ? undefined : Math.max(cap, 1),
+  };
+}
+const paidFor = (items: Item[]) => {
+  const ways = items.filter((i) => (i.kind === 'vuelo' || i.leg) && i.price);
+  return ways.length ? ways.reduce((s, i) => s + i.price! * (i.rate ?? 1), 0) : undefined;
+};
+/** Primera y última noche, según a qué hora se llega y se vuelve. */
+function sleepSpan(trip: Trip, items: Item[]) {
+  const b = bounds(trip, items);
+  // Si se aterriza de madrugada, hay que dormir ya esa noche.
+  const landed = b.from.time && b.from.time < '05:00' ? addDays(b.from.date, -1) : b.from.date;
+  return { from: landed < today() ? today() : landed, to: b.to.date };
+}
+
 /** Empieza a preguntar por el alojamiento sin saber aún cómo se llega: casi siempre las noches son las del viaje. */
 async function headStart(trip: Trip, memo: StayMemo) {
-  const n = nights(trip);
-  if (!n || trip.start! < today() || (await mine(trip.id)).some((i) => i.kind === 'alojamiento')) return;
-  await findStays({
-    lat: trip.lat!, lon: trip.lon!, from: trip.start!, to: trip.end!, nights: n, adults: trip.travellers, level: trip.level, currency: trip.currency,
-    // El tope más alto que puede tocar: si luego es menor, sirve la misma lista.
-    cap: stayCap(trip, 0, n),
-  }, memo);
+  if (!nights(trip) || trip.start! < today() || (await mine(trip.id)).some((i) => i.kind === 'alojamiento')) return;
+  // El tope más alto que puede tocar: si luego es menor, sirve la misma lista.
+  await findStays(stayQuery(trip, trip.start!, trip.end!, 0), memo);
 }
 async function stayStep(trip: Trip, memo?: StayMemo): Promise<{ step: Step; stays: Stay[] }> {
   const none = (state: Step['state'], text: string) => ({ step: { state, text }, stays: [] });
   const items = await ofTrip('items', trip.id);
   const own = await mine(trip.id);
-  const b = bounds(trip, items);
-  // Si se aterriza de madrugada, hay que dormir ya esa noche.
-  const landed = b.from.time && b.from.time < '05:00' ? addDays(b.from.date, -1) : b.from.date;
-  const from = landed < today() ? today() : landed;
-  if (nights(trip) === 0 || from >= b.to.date) return none('hecho', 'Vas y vuelves en el día');
-  const gap = nightGaps({ ...trip, start: from, end: b.to.date }, own)[0];
+  const { from, to } = sleepSpan(trip, items);
+  if (nights(trip) === 0 || from >= to) return none('hecho', 'Vas y vuelves en el día');
+  const gap = nightGaps({ ...trip, start: from, end: to }, own)[0];
   if (!gap) return none('hecho', 'Ya tienes dónde dormir en tu plan');
-  const n = daysBetween(gap.from, gap.to);
-  const flights = items.filter((i) => (i.kind === 'vuelo' || i.leg) && i.price);
-  const flightCost = flights.length ? flights.reduce((s, i) => s + i.price! * (i.rate ?? 1), 0) : undefined;
-  const cap = stayCap(trip, flightCost, n);
-  const { list, over } = await findStays({
-    lat: trip.lat!, lon: trip.lon!, from: gap.from, to: gap.to, nights: n, adults: trip.travellers, level: trip.level, currency: trip.currency,
-    cap: cap === undefined ? undefined : Math.max(cap, 1),
-  }, memo);
+  const { list, over } = await findStays(stayQuery(trip, gap.from, gap.to, paidFor(items)), memo);
   if (!list.length) {
     await replace(trip, ['alojamiento'], []);
     return none('falta', 'trivago no tiene nada para esas fechas');
@@ -588,6 +610,51 @@ const daysText = ({ plans, routes, picks }: Filled) => {
   const extra = [picks.length && (picks.length === 1 ? '1 actividad' : `${picks.length} actividades`), routes && `${routes === 1 ? '1 ruta' : `${routes} rutas`} de montaña`].filter(Boolean);
   return `${plans === 1 ? '1 plan' : `${plans} planes`} por días${extra.length ? `, con ${extra.join(' y ')}` : ''}`;
 };
+
+/* ---------- El precio antes de crear el viaje ---------- */
+
+export interface Quote {
+  way?: Way;
+  go?: number;
+  stay?: number;
+  total: number;
+}
+const FRESH = 600000;
+const quotes = new Map<string, { at: number; ways: Promise<Ways>; memo: StayMemo; got: Promise<Quote> }>();
+/** Todo lo que cambia el precio de llegar y dormir. */
+export const priceKey = (t: Trip) => JSON.stringify([t.lat, t.lon, t.start, t.end, t.origin, t.airport, t.travellers, t.level, t.budget, t.currency, t.by, t.shares]);
+/**
+ * Lo que costaría llegar y dormir, con la misma búsqueda que prepara el viaje. Lo encontrado se guarda un rato:
+ * si el viaje se crea enseguida se usa eso mismo, y el precio que se vio es el que sale.
+ */
+export function quoteTrip(trip: Trip): Promise<Quote> {
+  const key = priceKey(trip);
+  const had = quotes.get(key);
+  if (had && Date.now() - had.at < FRESH) return had.got;
+  for (const [k, q] of quotes) if (Date.now() - q.at >= FRESH) quotes.delete(k);
+  const memo: StayMemo = new Map();
+  headStart(trip, memo).catch(() => undefined);
+  const ways = lookWays(trip);
+  const price = async (): Promise<Quote> => {
+    const { best } = await ways;
+    const items = best?.flight ? flightItems(trip, best.flight) : best?.ride ? rideItems(trip, best.ride) : [];
+    const { from, to } = sleepSpan(trip, items);
+    const bed = nights(trip) && from < to ? (await findStays(stayQuery(trip, from, to, paidFor(items)), memo)).list[0] : undefined;
+    const stay = bed && cost(bed);
+    return { way: best?.way, go: best?.cost, stay, total: (best?.cost ?? 0) + (stay ?? 0) };
+  };
+  const got = price();
+  quotes.set(key, { at: Date.now(), ways, memo, got });
+  got.catch(() => quotes.get(key)?.got === got && quotes.delete(key));
+  return got;
+}
+/** Lo ya buscado para ese viaje. Solo sirve una vez: al buscar de nuevo se quieren precios nuevos. */
+function takeQuote(trip: Trip) {
+  const key = priceKey(trip);
+  const q = quotes.get(key);
+  quotes.delete(key);
+  return q && Date.now() - q.at < FRESH ? q : undefined;
+}
 
 /** Lo que falta por saber para poder buscar. */
 export function missingData(t: Trip, base = false): string[] {
@@ -656,10 +723,11 @@ export async function planTrip(tripId: string): Promise<void> {
       const from = t.start < today() ? today() : t.start;
       const doing = t.level !== 'barato' ? undefined
         : findTours({ destination: t.destination, lat: t.lat!, lon: t.lon!, start: from, end: t.end ?? t.start, people: t.travellers, currency: t.currency }).catch(() => undefined);
-      const memo: StayMemo = new Map();
+      const seen = takeQuote(t);
+      const memo: StayMemo = seen?.memo ?? new Map();
       headStart(t, memo).catch(() => undefined);
       // Primero cómo se llega: de su precio y su hora dependen el tope para dormir y la primera noche.
-      await goStep(t).then(({ step, flights, rides, way }) => {
+      await goStep(t, seen?.ways).then(({ step, flights, rides, way }) => {
         const r = result!;
         [r.flights, r.rides, r.way] = [flights, rides, way];
         r.flight = way === 'avion' ? flights[0]?.id : undefined;

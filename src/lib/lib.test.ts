@@ -6,7 +6,7 @@ import { better, costOf, DIFFICULTIES, MODELS, ROUTES, sortQuestion } from './mo
 import airportsJson from '../data/airports.json';
 
 import { rank, type Airport } from './airports';
-import { arrange, arrivals, blend, bounds, flightItems, freeHours, hikeDays, hikeItem, leftText, pickArrival, readWishes, rideItems, searchKey, stayCap, tourDays, tourItem } from './autoplan';
+import { arrange, arrivals, blend, bounds, flightItems, freeHours, hikeDays, hikeItem, leftText, pickArrival, priceKey, readWishes, rideItems, searchKey, stayCap, tourDays, tourItem } from './autoplan';
 import { wikiToMarkdown, yearBefore } from './api';
 import { readZip } from './backup';
 import { DEFAULT_SHARES, KINDS, LEVELS, missingNights, money, nightGaps, nightlyCap, normalizeShares, parseNumber, summarize } from './budget';
@@ -16,7 +16,7 @@ import { activityLinks, flightLinks, foodLinks, landLinks, outdoorLinks, stayLin
 import { climb, effort, hikeText, isWild, pickHikes, sample, trace } from './outdoors';
 import { airlineName } from './airlines';
 import { gradeOf, monthPrices, nextMonth, weeksOf } from './calendar';
-import { amount, cheapest, findFlights, findStays, rankFlights, rankStays, readLastminute, readReply, readStays, varied, type StayMemo } from './prices';
+import { amount, cheapest, findFlights, findStays, rankFlights, rankStays, readLastminute, readReply, readStays, settled, varied, type StayMemo } from './prices';
 import { findVideos, readVideos, testYoutube } from './videos';
 import { cleanTitle, confirmTours, findTours, fits, pickTours, readDates, shortlist, sureOnly, themeOf, tourCost, tourLink, type TourDay } from './tours';
 import { estimate, lastStretch, rankTrips, readItinerary, referenceDay, type Itinerary } from './routes';
@@ -740,10 +740,26 @@ describe('vídeos', () => {
   });
 });
 
+describe('primera respuesta de trivago', () => {
+  const after = (ms: number, n: number) => new Promise<number>((ok) => setTimeout(() => ok(n), ms));
+  it('si llega despacio es que estaba a medias: se repite y vale la segunda', async () => {
+    let n = 0;
+    expect(await settled(() => after(20, ++n), 10)).toBe(2);
+    n = 0;
+    expect(await settled(() => after(0, ++n), 500)).toBe(1);
+    expect(n).toBe(1);
+  });
+  it('si al repetir falla, se queda con lo que había', async () => {
+    let n = 0;
+    expect(await settled(() => (n++ ? Promise.reject(new Error()) : after(20, 7)), 10)).toBe(7);
+  });
+});
+
 describe('calendario con precios', () => {
   afterEach(() => vi.unstubAllGlobals());
   const month = nextMonth(today().slice(0, 7), 3);
-  const base = { name: 'Roma', lat: 41.89, lon: 12.48, origin: 'MAD', airport: 'FCO', adults: 2, level: 'medio' as const, currency: 'EUR', nights: 4 };
+  const base = { trip: { id: '', title: '', destination: 'Roma, Italia', lat: 41.89, lon: 12.48, origin: 'MAD', airport: 'FCO', travellers: 2, level: 'medio', currency: 'EUR', emoji: '', createdAt: 0 } as Trip, nights: 4 };
+  const hotels = (...prices: number[]) => ({ accommodations: prices.map((n, i) => ({ accommodation_id: `h${i}`, accommodation_name: `Hotel ${i}`, review_rating: '8', review_count: '900', latitude: 41.89, longitude: 12.48, deals: [{ advertiser: 'X', price_per_stay: `${n} €`, currency: 'EUR', deal_url: 'https://x.es' }] })) });
   type Args = Record<string, string & number>;
   const serve = (reply: (name: string, a: Args) => unknown) => {
     const asked: { name: string; a: Args }[] = [];
@@ -770,11 +786,10 @@ describe('calendario con precios', () => {
     expect(gradeOf({})).toEqual({});
   });
 
-  it('suma el vuelo de cada día y el alojamiento de cada semana, en el sitio del país correcto', async () => {
+  it('suma el vuelo de cada día y el alojamiento que elegiría la app esa semana', async () => {
     const parts: number[] = [];
     const asked = serve((name, a) => {
-      if (name === 'resolve_destination_id') return { success: false, suggestions: [{ id: '9', name: 'Roma', country_code: 'AU' }, { id: '7', name: 'Roma', country_code: 'IT' }] };
-      if (name === 'search_only_hotel') return { products_summary: [{ price_total: 40, currency: 'EUR', distance_km: 25 }, { price_total: 200 + +(a.date_from as string).slice(8), currency: 'EUR', distance_km: 2 }] };
+      if (name !== 'search-flight') return hotels(420, 400, 410, 600);
       const day = (a.departureDate as string).split('/').reverse().join('-');
       const trip = (d: string, price: number, n = 4) => ({ price, outbound: { departureTime: `${d}T08:00:00` }, inbound: { departureTime: `${addDays(d, n)}T20:00:00` } });
       const last = (a.departureDateTo as string).split('/').reverse().join('-');
@@ -784,7 +799,7 @@ describe('calendario con precios', () => {
       return { itineraries: [trip(day, 100 + +day.slice(8)), trip(day, 5, 5), ...Array.from({ length: 13 }, () => trip(addDays(day, 7), 300))] };
     });
     const r = await monthPrices(base, month, (p) => parts.push(Object.keys(p.price).length));
-    expect([r.covers, r.source]).toEqual(['todo', 'Kiwi.com y lastminute.com']);
+    expect([r.covers, r.source]).toEqual(['todo', 'Kiwi.com y trivago']);
     // Primero lo que ya se sabe; al final, todos los días.
     expect(parts[0]).toBe(14);
     expect(Object.keys(r.price)).toHaveLength(daysBetween(r.weeks[0]!.from, r.weeks[r.weeks.length - 1]!.to) + 1);
@@ -795,21 +810,36 @@ describe('calendario con precios', () => {
     expect(first.mean).toBeCloseTo(eachDay(first.from, first.to).reduce((n, d) => n + r.price[d]!, 0) / 7);
     const thursday = addDays(first.to, -3);
     expect(first.price).toBe(Math.min(...eachDay(first.from, first.to).flatMap((d) => (r.price[d] ? [r.price[d]!] : []))));
-    expect(asked.filter((x) => x.name === 'search_only_hotel').map((x) => x.a.date_from as string)).toContain(thursday);
-    expect(asked.find((x) => x.name === 'search_only_hotel')!.a.destination).toBe('7');
+    // En nivel medio no cuenta la cama más barata que haya, sino el de en medio de los tres mejores.
+    expect(first.price! - 410).toBeGreaterThan(100);
+    expect(first.price! - 410).toBeLessThanOrEqual(400);
+    expect(asked.filter((x) => x.name !== 'search-flight').map((x) => x.a.arrival as string)).toContain(thursday);
     const fly = asked.find((x) => x.name === 'search-flight')!.a;
     expect((+(fly.fly_days as string) + 4) % 7).toBe(+(fly.ret_fly_days as string));
   });
 
   it('por tierra o cerca de casa solo cuenta el alojamiento, y sin nada avisa', async () => {
-    const asked = serve((name, a) => (name === 'resolve_destination_id' ? { success: true, id: '7', name: 'Roma', country_code: 'IT' } : name === 'search_only_hotel' ? { products_summary: [{ price_total: +(a.date_from as string).slice(8) + 100, currency: 'EUR' }] } : undefined));
-    const r = await monthPrices({ ...base, by: 'tren' }, month);
-    expect([r.covers, r.source, r.weeks[0]!.day]).toEqual(['dormir', 'lastminute.com', undefined]);
+    const asked = serve((name, a) => (name === 'search-flight' ? undefined : hotels(+(a.arrival as string).slice(8) + 100, 500)));
+    const r = await monthPrices({ ...base, trip: { ...base.trip, by: 'tren', level: 'barato' } }, month);
+    expect([r.covers, r.source, r.weeks[0]!.day]).toEqual(['dormir', 'trivago', undefined]);
     expect(asked.some((x) => x.name === 'search-flight')).toBe(false);
+    expect(r.weeks[1]!.price).toBe(100 + +addDays(r.weeks[1]!.to, -3).slice(8));
     serve(() => undefined);
     await expect(monthPrices({ ...base, nights: 9 }, month)).rejects.toThrow(/error|responde/);
     // Un fallo no se recuerda.
     serve((name, a) => (name === 'search-flight' ? { itineraries: [{ price: 50, outbound: { departureTime: `${(a.departureDate as string).split('/').reverse().join('-')}T08:00` }, inbound: { departureTime: `${addDays((a.departureDate as string).split('/').reverse().join('-'), 9)}T08:00` } }] } : undefined));
     expect((await monthPrices({ ...base, nights: 9 }, month)).covers).toBe('vuelo');
+  });
+
+  it('con presupuesto busca alojamiento con el mismo tope que el viaje', async () => {
+    const asked = serve((name) => (name === 'search-flight' ? undefined : hotels(200, 210, 220, 230, 240, 250, 260)));
+    const trip = { ...base.trip, by: 'tren', budget: 900 } as Trip;
+    await monthPrices({ trip, nights: 4 }, month);
+    const tops = asked.map((x) => (x.a.price_range as unknown as { maxPrice: number }).maxPrice);
+    expect(Math.max(...tops)).toBe(Math.round(stayCap(trip, 0, 4)!));
+    // Otro nivel u otro presupuesto es otro precio; el nombre o los apuntes, no.
+    expect(priceKey({ ...trip, budget: 500 })).not.toBe(priceKey(trip));
+    expect(priceKey({ ...trip, level: 'barato' })).not.toBe(priceKey(trip));
+    expect(priceKey({ ...trip, title: 'Otro', wishes: 'Coliseo' })).toBe(priceKey(trip));
   });
 });

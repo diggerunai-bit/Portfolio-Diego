@@ -1,9 +1,11 @@
 import { CalendarDays, ChevronLeft, ChevronRight, Minus, Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { money } from '../lib/budget';
+import { priceKey, quoteTrip, type Quote } from '../lib/autoplan';
+import { LEVEL_LABEL, money } from '../lib/budget';
 import { cheapestDay, monthPrices, nextMonth, type DateQuery, type Grade, type MonthPrices } from '../lib/calendar';
 import { addDays, cap, dayLong, dayShort, daysBetween, eachDay, rangeLabel, today, weekday } from '../lib/dates';
 import { NetError } from '../lib/api';
+import type { Trip, Way } from '../lib/types';
 import { Seg, Sheet } from './base';
 
 type Range = { start?: string; end?: string };
@@ -16,7 +18,7 @@ const nightsText = (n: number) => (n === 1 ? '1 noche' : `${n} noches`);
 const COVERS = { todo: 'vuelo y alojamiento', vuelo: 'solo el vuelo', dormir: 'solo el alojamiento' } as const;
 
 function usePrices(q: DateQuery | undefined, month: string) {
-  const key = JSON.stringify([q, month]);
+  const key = JSON.stringify([q && priceKey({ ...q.trip, start: undefined, end: undefined }), q?.nights, month]);
   const [got, set] = useState<{ key: string; data?: MonthPrices; error?: string }>();
   const [again, retry] = useState(0);
   useEffect(() => {
@@ -38,9 +40,52 @@ function usePrices(q: DateQuery | undefined, month: string) {
   return { ...(got?.key === key ? got : undefined), retry: () => (set(undefined), retry((n) => n + 1)) };
 }
 
+/** Lo que cuesta de verdad ese viaje: es la misma búsqueda que lo prepara, y al crearlo se aprovecha. */
+function useQuote(trip: Trip | undefined) {
+  const key = trip?.start && trip.start >= today() && trip.end! > trip.start ? priceKey(trip) : undefined;
+  const [got, set] = useState<{ key: string; quote?: Quote }>();
+  useEffect(() => {
+    if (!key) return;
+    let live = true;
+    // Al cambiar de día o escribir el presupuesto solo se pregunta por lo último.
+    const t = setTimeout(() => {
+      quoteTrip(trip!).then(
+        (quote) => live && set({ key, quote }),
+        () => live && set({ key }),
+      );
+    }, 600);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return { asked: !!key, done: got?.key === key, quote: got?.key === key ? got?.quote : undefined };
+}
+const GO: Record<Way, string> = { avion: 'vuelo', tren: 'tren', bus: 'autobús', coche: 'coche' };
+function QuoteText({ trip }: { trip: Trip | undefined }) {
+  const { asked, done, quote } = useQuote(trip);
+  if (!asked) return null;
+  if (!done) return <>Mirando lo que cuesta ir esos días…</>;
+  const show = (n: number) => money(n, trip!.currency, 0);
+  const parts = [quote?.go !== undefined && `${GO[quote.way!]} ${show(quote.go)}`, quote?.stay !== undefined && `alojamiento ${show(quote.stay)}`].filter(Boolean);
+  if (!parts.length) return <>No he podido mirar el precio de esos días. Saldrá al buscar el viaje.</>;
+  return (
+    <>
+      {parts.length > 1 && <b>{show(quote!.total)}: </b>}
+      {parts.join(' + ')}
+      {parts.length > 1 && trip!.level === 'barato' && '. Las actividades van aparte'}
+      {parts.length < 2 && (quote!.go === undefined ? '. Falta el precio de llegar' : '. Falta el precio de dormir')}
+    </>
+  );
+}
+
 /** Botón con las fechas del viaje. Abre un calendario que dice qué días y semanas sale más barato. */
-export function DatesField({ start, end, onChange, query, missing }: Range & { onChange: (r: Range) => void; query?: Omit<DateQuery, 'nights'>; missing?: string }) {
+export function DatesField({ trip, ready, missing, onChange }: { trip: Trip; /** Ya se sabe dónde está el destino. */ ready: boolean; missing?: string; onChange: (r: Range) => void }) {
   const [open, setOpen] = useState(false);
+  // Al abrir un viaje para cambiarle el nombre no hace falta preguntar precios.
+  const [picked, setPicked] = useState(false);
+  const { start, end } = trip;
   const n = start && end ? daysBetween(start, end) : 0;
   return (
     <div className="field">
@@ -51,24 +96,28 @@ export function DatesField({ start, end, onChange, query, missing }: Range & { o
         <ChevronRight size={18} />
       </button>
       {!start && <span className="field-hint">Te enseño qué días y semanas sale más barato.</span>}
-      {open && <DatesSheet start={start} end={end} query={query} missing={missing} onClose={() => setOpen(false)} onChange={onChange} />}
+      {picked && ready && !open && (
+        <span className="field-hint" aria-live="polite">
+          <QuoteText trip={trip} />
+        </span>
+      )}
+      {open && <DatesSheet trip={trip} ready={ready} missing={missing} onClose={() => setOpen(false)} onChange={(r) => (setPicked(!!r.start), onChange(r))} />}
     </div>
   );
 }
 
-function DatesSheet({ start: from, end: to, query, missing, onClose, onChange }: Range & { query?: Omit<DateQuery, 'nights'>; missing?: string; onClose: () => void; onChange: (r: Range) => void }) {
+function DatesSheet({ trip, ready, missing, onClose, onChange }: { trip: Trip; ready: boolean; missing?: string; onClose: () => void; onChange: (r: Range) => void }) {
+  const { start: from, end: to } = trip;
   const now = today();
   const [{ start, end }, setRange] = useState<Range>({ start: from, end: to });
   const [nights, setNights] = useState(Math.max(1, from && to ? daysBetween(from, to) : 4));
   const [mode, setMode] = useState<Mode>(from && (from < now || from === to) ? 'exactas' : 'flexibles');
   const [month, setMonth] = useState((from ?? addDays(now, 30)).slice(0, 7));
   const flexible = mode === 'flexibles';
-  const q = query && { ...query, nights };
+  const q = ready ? { trip, nights } : undefined;
   const { data, error, retry } = usePrices(q, month);
   const past = month < now.slice(0, 7);
   const busy = !!q && !past && !data && !error;
-
-  const price = start && end && daysBetween(start, end) === nights && data && !data.partial ? data.price[start] : undefined;
 
   const leave = (day: string) => setRange({ start: day, end: addDays(day, nights) });
   const tap = (day: string) => {
@@ -83,8 +132,8 @@ function DatesSheet({ start: from, end: to, query, missing, onClose, onChange }:
   };
   const jump = (n: number) => setMonth((m) => nextMonth(m, n));
   const best = data && !data.partial ? cheapestDay(data, month) : undefined;
-  const people = query?.adults === 1 ? 'para 1 persona' : `para ${query?.adults} personas`;
-  const show = (n: number) => money(n, query!.currency, 0);
+  const people = `${trip.travellers === 1 ? 'para 1 persona' : `para ${trip.travellers} personas`}, ${trip.level === 'barato' ? 'lo más barato posible' : `nivel ${LEVEL_LABEL[trip.level].toLowerCase()}`}`;
+  const show = (n: number) => money(n, trip.currency, 0);
   // Se puede apuntar un viaje de hace años, pero no buscar precios para él.
   const months = [...new Set([...Array.from({ length: flexible ? 18 : 78 }, (_, i) => nextMonth(now.slice(0, 7), i - (flexible ? 0 : 60))), month])].sort();
 
@@ -101,7 +150,11 @@ function DatesSheet({ start: from, end: to, query, missing, onClose, onChange }:
                   {end > start ? `${weekday(start)} ${dayShort(start)} – ${weekday(end).toLowerCase()} ${dayShort(end)}` : `${weekday(start)} ${dayShort(start)}, solo ese día`}
                 </b>
                 {end > start && ` · ${nightsText(daysBetween(start, end))}`}
-                {!!price && ` · desde ${show(price)}`}
+                {ready && end > start && start >= now && (
+                  <span className="dates-cost">
+                    <QuoteText trip={{ ...trip, start, end }} />
+                  </span>
+                )}
               </>
             )}
           </p>
@@ -175,7 +228,7 @@ function DatesSheet({ start: from, end: to, query, missing, onClose, onChange }:
               ? 'Mirando precios de cada día…'
               : error
                 ? `${error}. Puedes elegir las fechas igual.`
-                : `El color es el precio de salir ese día y estar ${nightsText(nights)}, contando ${COVERS[data!.covers]}.${data!.partial ? ' Termino de mirar el resto…' : ''}`}
+                : `El color es el precio de salir ese día y estar ${nightsText(nights)}, contando ${COVERS[data!.covers]}.${data!.partial ? ' Termino de mirar el resto…' : !trip.origin ? ' Pon tu aeropuerto de salida para contar también el vuelo.' : ''}`}
         {error && (
           <>
             {' '}
@@ -187,7 +240,7 @@ function DatesSheet({ start: from, end: to, query, missing, onClose, onChange }:
       </p>
       {flexible && best && (
         <button type="button" className="btn best" onClick={() => leave(best)}>
-          Elegir lo más barato de {monthName(month, false)}: {weekday(best).toLowerCase()} {+best.slice(8)}, desde {show(data!.price[best]!)}
+          Elegir lo más barato de {monthName(month, false)}: {weekday(best).toLowerCase()} {+best.slice(8)}
         </button>
       )}
       {data && !data.partial && <Weeks nights={nights} people={people} data={data} start={start} show={show} onPick={(day) => {
@@ -251,7 +304,7 @@ function Weeks({ data: { weeks, covers, source }, nights, people, start, show, o
                 <b>
                   {dayShort(w.from)} – {dayShort(w.to)}
                 </b>
-                <small>{w.day ? `Mejor el ${weekday(day).toLowerCase()} ${+day.slice(8)}: ${show(w.price!)}` : 'Cualquier día'}</small>
+                <small>{w.day ? `Mejor salir el ${weekday(day).toLowerCase()} ${+day.slice(8)}` : 'Cualquier día'}</small>
               </span>
               <span className="price-tag">
                 <b>{show(w.mean!)}</b>
@@ -262,7 +315,7 @@ function Weeks({ data: { weeks, covers, source }, nights, people, start, show, o
         })}
       </div>
       <p className="muted small" style={{ marginTop: 10 }}>
-        {covers === 'dormir' ? 'Precio' : 'Precio medio de salir esa semana'} {people}, {nightsText(nights)}, contando {COVERS[covers]}. Precios orientativos de {source}: el definitivo sale al buscar tu viaje.
+        {covers === 'dormir' ? 'Precio' : 'Precio medio de salir esa semana'} {people}, {nightsText(nights)}, contando {COVERS[covers]}. Son precios orientativos de {source}: al tocar un día busco el suyo y te digo el total.
       </p>
     </section>
   );

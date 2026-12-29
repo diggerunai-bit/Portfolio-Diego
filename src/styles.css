@@ -387,6 +387,8 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 .dates-btn > span { flex: 1; min-width: 0; }
 .dates-btn svg { color: var(--ink-2); flex: none; }
 .dates-sum { flex: 1 0 100%; font-size: 15px; margin: 0; }
+.dates-cost { display: block; min-height: 1.5em; color: var(--ink-2); }
+.dates-cost b { color: var(--ink); }
 .sheet-foot:has(.dates-sum) { flex-wrap: wrap; }
 .stepper { display: flex; align-items: center; gap: 8px; margin: 14px 0 6px; }
 .stepper > span { flex: 1; font-size: 15px; }
