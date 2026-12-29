@@ -51,12 +51,15 @@ const csp = (): Plugin => ({
 export default defineConfig({
   // Rutas relativas: funciona igual en la raíz de un dominio o en una subcarpeta.
   base: './',
+  define: { __BUILT__: JSON.stringify(new Date().toISOString()) },
   build: { target: 'es2022', chunkSizeWarningLimit: 900 },
   plugins: [
     react(),
     csp(),
     VitePWA({
-      registerType: 'prompt',
+      // La versión nueva se activa al descargarse. Cuándo recargar lo decide src/ui/update.ts.
+      registerType: 'autoUpdate',
+      injectRegister: false,
       includeAssets: ['apple-touch-icon.png', 'favicon.svg'],
       manifest: {
         name: 'Bitácora de viajes',
@@ -77,6 +80,8 @@ export default defineConfig({
         ],
       },
       workbox: {
+        skipWaiting: true,
+        clientsClaim: true,
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         runtimeCaching: [

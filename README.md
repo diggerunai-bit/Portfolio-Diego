@@ -11,6 +11,8 @@ Es una aplicación web instalable (PWA). Funciona en iPhone y Android, sin tiend
 3. Abre en el móvil la dirección que aparece al terminar.
 4. Instálala. En iPhone, desde Safari: **Compartir → Añadir a pantalla de inicio**. En Android, desde Chrome: menú **⋮ → Instalar aplicación**.
 
+Después se actualiza sola al abrirla. Si ya la estabas usando, sale un aviso con el botón **Actualizar**. En **Ajustes → Versión de la app** se ve cuál tienes y se puede buscar otra.
+
 Si la publicación falla con un aviso sobre reglas del entorno `github-pages`, añade la rama en **Settings → Environments → github-pages → Deployment branches**.
 
 ## Preparar un viaje

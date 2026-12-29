@@ -6,6 +6,7 @@ import {
 } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { applyUpdate, laterUpdate, useUpdate } from './update';
 import { searchCities, type Place } from '../lib/api';
 import { airport, searchAirports, type Airport } from '../lib/airports';
 import { parseNumber } from '../lib/budget';
@@ -119,6 +120,7 @@ let show: ((t: Omit<Toast, 'id'>) => void) | undefined;
 export const toast = (text: string, action?: Toast['action']) => show?.({ text, action });
 export function Toasts() {
   const [t, set] = useState<Toast>();
+  const fresh = useUpdate();
   useEffect(() => {
     let n = 0;
     show = (x) => set({ ...x, id: ++n });
@@ -133,6 +135,17 @@ export function Toasts() {
   }, [t]);
   return (
     <div className="toasts" role="status">
+      {fresh && (
+        <div className="toast">
+          <span>Hay una versión nueva</span>
+          <button type="button" onClick={applyUpdate}>
+            Actualizar
+          </button>
+          <button type="button" className="shut" onClick={laterUpdate} aria-label="Ahora no">
+            <X size={18} />
+          </button>
+        </div>
+      )}
       {t && (
         <div className="toast" key={t.id}>
           <span>{t.text}</span>

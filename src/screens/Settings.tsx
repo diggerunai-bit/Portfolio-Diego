@@ -1,4 +1,4 @@
-import { Download, ExternalLink, Upload } from 'lucide-react';
+import { Download, ExternalLink, RefreshCw, Upload } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { testKey } from '../lib/agents';
 import { MODELS } from '../lib/models';
@@ -12,6 +12,7 @@ import type { Settings as SettingsData, Style, Theme } from '../lib/types';
 import { AirportInput, CityInput, Confirm, Field, go, Seg, Sheet, toast } from '../ui/base';
 import { testYoutube } from '../lib/videos';
 import { canInstall, install, isInstalled } from '../ui/install';
+import { applyUpdate, BUILT, checkUpdate, useUpdate } from '../ui/update';
 
 const PREVIEW: Record<Style, { name: string; theme: string }> = {
   portada: { name: 'Portada', theme: 'light' },
@@ -172,6 +173,8 @@ export function SettingsScreen({ query }: { query: URLSearchParams }) {
       </section>
 
       <Data />
+
+      <Version />
 
       <section className="section">
         <div className="section-head">
@@ -579,6 +582,35 @@ function Data() {
           onYes={() => void restore(ask)}
         />
       )}
+    </section>
+  );
+}
+
+/** Qué versión se está usando, y un botón para no tener que esperar al aviso. */
+function Version() {
+  const [said, setSaid] = useState<Awaited<ReturnType<typeof checkUpdate>> | 'mirando'>();
+  const fresh = useUpdate();
+  return (
+    <section className="section">
+      <div className="section-head">
+        <h2>Versión de la app</h2>
+      </div>
+      <p>
+        Tienes la del {BUILT.toLocaleString('es-ES', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}.
+        {!fresh && said === 'igual' && ' Es la última.'}
+        {!fresh && said === 'fallo' && ' No he podido comprobar si hay otra. Mira si tienes conexión.'}
+      </p>
+      <div className="row-btns" style={{ marginTop: 14 }}>
+        {fresh || said === 'nueva' ? (
+          <button type="button" className="btn primary" onClick={applyUpdate}>
+            Actualizar ahora
+          </button>
+        ) : (
+          <button type="button" className="btn" disabled={said === 'mirando'} onClick={() => (setSaid('mirando'), void checkUpdate().then(setSaid))}>
+            <RefreshCw size={17} /> {said === 'mirando' ? 'Buscando…' : 'Buscar versión nueva'}
+          </button>
+        )}
+      </div>
     </section>
   );
 }
