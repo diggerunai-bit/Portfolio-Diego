@@ -31,10 +31,10 @@ const Lines = ({ rows }: { rows: [string, string, string][] }) => (
 );
 const Scenery = ({ h }: { h: number }) => (
   <svg viewBox="0 0 100 70" preserveAspectRatio="xMidYMid slice" style={{ display: 'block', width: '100%', height: h }}>
-    <rect width="100" height="70" fill="#a9a0f7" />
-    <circle cx="72" cy="20" r="6" fill="#fff4fb" />
-    <path d="M0 40Q30 26 58 36T100 30V70H0Z" fill="#7f74dd" />
-    <path d="M0 54L14 44 26 52 40 40 54 52 70 42 84 52 100 44V70H0Z" fill="#4a35b0" />
+    <rect width="100" height="70" fill="#b794f6" />
+    <circle cx="72" cy="20" r="6" fill="#ffffff" />
+    <path d="M0 40Q30 26 58 36T100 30V70H0Z" fill="#9a6eea" />
+    <path d="M0 54L14 44 26 52 40 40 54 52 70 42 84 52 100 44V70H0Z" fill="#5f2cc4" />
   </svg>
 );
 

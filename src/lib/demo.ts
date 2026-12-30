@@ -5,9 +5,9 @@ import type { Check, Expense, Item, Kind, Media, Trip } from './types';
 
 type Palette = { sky: [string, string]; sun: string; hills: string; walls: string[]; roof: string; water: string; light: string };
 const PALETTES: Palette[] = [
-  { sky: ['#7f7cf2', '#dccbff'], sun: '#fff4fb', hills: '#8a78d8', walls: ['#f6f1ff', '#dcd2fb', '#bcc4f8', '#e9e0ff', '#a9a0ea'], roof: '#5b3fc4', water: '#a99cf0', light: '#584a9c' },
-  { sky: ['#6fa4f4', '#dcebff'], sun: '#ffffff', hills: '#8db4e8', walls: ['#ffffff', '#dbe7ff', '#c9d2fb', '#e4e0ff', '#eef3ff'], roof: '#3b5fd6', water: '#5f97ec', light: '#5673b4' },
-  { sky: ['#17164a', '#7a52b8'], sun: '#efe6ff', hills: '#2d2a68', walls: ['#48458c', '#5a4d9c', '#3b3f80', '#6a56a6', '#504a94'], roof: '#262257', water: '#3a3f8c', light: '#cfc4ff' },
+  { sky: ['#9565f2', '#eee2ff'], sun: '#ffffff', hills: '#a587e4', walls: ['#ffffff', '#efe6ff', '#d9c8fa', '#f7f2ff', '#c4adf2'], roof: '#6a34d2', water: '#b99cf4', light: '#7650b8' },
+  { sky: ['#d5bffb', '#fbf8ff'], sun: '#ffffff', hills: '#c9b3ee', walls: ['#ffffff', '#f3ecff', '#e4d6fc', '#faf7ff', '#d8c6f6'], roof: '#9361e8', water: '#c8aef6', light: '#a184d2' },
+  { sky: ['#241046', '#8a50cc'], sun: '#ffffff', hills: '#3c2168', walls: ['#5b3a90', '#6b46a2', '#4c2f7e', '#7a52b0', '#633f98'], roof: '#321a5a', water: '#54318c', light: '#f0e4ff' },
 ];
 
 /** Vista inventada de una ciudad con río, dibujada para el viaje de ejemplo. */

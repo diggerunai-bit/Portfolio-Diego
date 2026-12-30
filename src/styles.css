@@ -7,90 +7,90 @@
 /* ---------- Temas ---------- */
 
 /*
- * Todo sale de dos colores. En Portada manda el morado (--cta, --tint) y acompaña el azul (--accent); en Página, al revés.
- * Los grises también tiran a morado o a azul. Verde, naranja y rojo quedan solo para lo que significan: hecho, ojo y error.
+ * Blanco y morado. En Portada el morado es vivo; en Página, oscuro como tinta; y Salidas es al revés, blanco sobre morado.
+ * Los grises también tiran a morado. Verde, naranja y rojo quedan solo para lo que significan: hecho, ojo y error.
  */
 :root,
 [data-theme='light'] {
   color-scheme: light;
-  --bg: #fcfbff;
-  --soft: #f1eefd;
-  --press: #e3ddfa;
-  --line: #e2dcf6;
-  --ink: #1e1839;
-  --ink-2: #5f5882;
-  --ink-3: #857eaa;
-  /* Botones y elegidos; el mismo tono para textos e iconos; y el color que lo acompaña. */
-  --cta: #6b3fe0;
+  --bg: #ffffff;
+  --soft: #f7f4fe;
+  --press: #ebe4fc;
+  --line: #ebe5f8;
+  --ink: #21173a;
+  --ink-2: #665c80;
+  --ink-3: #8b81a6;
+  /* Botones y elegidos; el mismo tono para textos e iconos; y el de enlaces y avances. */
+  --cta: #6f3ce6;
   --on-cta: #ffffff;
-  --tint: #5a30c9;
-  --accent: #2f57d3;
-  --accent-soft: #e2e9fe;
+  --tint: #6330d6;
+  --accent: #7434d9;
+  --accent-soft: #efe7fe;
   --thumb-bg: #ffffff;
-  --glow: linear-gradient(90deg, #3f66f1, #8247ee);
+  --glow: linear-gradient(90deg, #a47af8, #6f3ce6);
   --warn: #9a5400;
   --warn-soft: #fbecd9;
   --bad: #b8304a;
   --bad-soft: #fde5ea;
   --good: #1f7358;
   --good-soft: #dcf2ea;
-  --k-vuelo: #2a5bc8;
-  --k-vuelo-bg: #dfe8fd;
-  --k-alojamiento: #7338c9;
-  --k-alojamiento-bg: #ebe1fd;
-  --k-transporte: #46539a;
-  --k-transporte-bg: #e2e5f6;
-  --k-comida: #9a2c88;
-  --k-comida-bg: #f7e1f3;
-  --k-actividad: #0f688c;
-  --k-actividad-bg: #d8edf6;
-  --k-otro: #5c5880;
-  --k-otro-bg: #e8e5f4;
-  --shadow: 0 1px 2px rgb(45 25 120 / 0.05), 0 8px 24px rgb(45 25 120 / 0.09);
-  --float: 0 2px 6px rgb(45 25 120 / 0.07), 0 14px 44px rgb(45 25 120 / 0.2);
-  --thumb: 0 1px 2px rgb(45 25 120 / 0.12), 0 2px 8px rgb(45 25 120 / 0.1);
-  --scrim: rgb(28 16 74 / 0.42);
+  --k-vuelo: #6330d6;
+  --k-vuelo-bg: #ece4fe;
+  --k-alojamiento: #7f31c4;
+  --k-alojamiento-bg: #f2e4fd;
+  --k-transporte: #6a4f9e;
+  --k-transporte-bg: #ede8f7;
+  --k-comida: #8c30a8;
+  --k-comida-bg: #f5e4fb;
+  --k-actividad: #5639ad;
+  --k-actividad-bg: #e8e2fa;
+  --k-otro: #6a6182;
+  --k-otro-bg: #f0edf6;
+  --shadow: 0 1px 2px rgb(66 30 140 / 0.05), 0 8px 24px rgb(66 30 140 / 0.08);
+  --float: 0 2px 6px rgb(66 30 140 / 0.07), 0 14px 44px rgb(66 30 140 / 0.19);
+  --thumb: 0 1px 2px rgb(66 30 140 / 0.12), 0 2px 8px rgb(66 30 140 / 0.1);
+  --scrim: rgb(38 16 82 / 0.42);
   /* Sombra sobre las fotos, para leer el título. */
-  --shade: linear-gradient(transparent, rgb(23 12 66 / 0.5) 45%, rgb(23 12 66 / 0.82));
+  --shade: linear-gradient(transparent, rgb(36 12 78 / 0.5) 45%, rgb(36 12 78 / 0.82));
 }
 [data-theme='dark'] {
   color-scheme: dark;
-  --bg: #110e1f;
-  --soft: #1d1932;
-  --press: #2b2548;
-  --line: #2d274b;
-  --ink: #edeafb;
-  --ink-2: #ada6ce;
-  --ink-3: #847da8;
-  --cta: #7a55ef;
+  --bg: #140e20;
+  --soft: #211833;
+  --press: #312449;
+  --line: #33264c;
+  --ink: #ffffff;
+  --ink-2: #b6abcd;
+  --ink-3: #8c80a6;
+  --cta: #7d4ff0;
   --on-cta: #ffffff;
-  --tint: #b9a3ff;
-  --accent: #8facff;
-  --accent-soft: #212c59;
-  --thumb-bg: #3a3260;
-  --glow: linear-gradient(90deg, #6d92ff, #a77bff);
+  --tint: #c7aeff;
+  --accent: #c7aeff;
+  --accent-soft: #35245c;
+  --thumb-bg: #453262;
+  --glow: linear-gradient(90deg, #8f62f7, #cfb8ff);
   --warn: #f0b878;
   --warn-soft: #40301d;
   --bad: #ff98a8;
   --bad-soft: #4a2231;
   --good: #7fd3b2;
   --good-soft: #17392f;
-  --k-vuelo: #96b6ff;
-  --k-vuelo-bg: #202d5a;
-  --k-alojamiento: #cbadff;
-  --k-alojamiento-bg: #392763;
-  --k-transporte: #aeb9f0;
-  --k-transporte-bg: #2a3055;
-  --k-comida: #f0a5e1;
-  --k-comida-bg: #4a2348;
-  --k-actividad: #86cdee;
-  --k-actividad-bg: #17394e;
-  --k-otro: #b9b4d6;
-  --k-otro-bg: #302b4b;
-  --shadow: 0 0 0 1px rgb(200 185 255 / 0.06), 0 8px 24px rgb(4 2 16 / 0.45);
-  --float: 0 0 0 1px rgb(200 185 255 / 0.09), 0 18px 50px rgb(4 2 16 / 0.65);
-  --thumb: 0 1px 3px rgb(4 2 16 / 0.45);
-  --scrim: rgb(6 3 20 / 0.64);
+  --k-vuelo: #c7aeff;
+  --k-vuelo-bg: #35245c;
+  --k-alojamiento: #dcabff;
+  --k-alojamiento-bg: #41225c;
+  --k-transporte: #c5b8e2;
+  --k-transporte-bg: #372d4d;
+  --k-comida: #e8abf6;
+  --k-comida-bg: #452453;
+  --k-actividad: #b9adf5;
+  --k-actividad-bg: #2f2758;
+  --k-otro: #bdb3d0;
+  --k-otro-bg: #342b45;
+  --shadow: 0 0 0 1px rgb(215 195 255 / 0.06), 0 8px 24px rgb(8 3 18 / 0.45);
+  --float: 0 0 0 1px rgb(215 195 255 / 0.09), 0 18px 50px rgb(8 3 18 / 0.65);
+  --thumb: 0 1px 3px rgb(8 3 18 / 0.45);
+  --scrim: rgb(10 4 22 / 0.64);
 }
 
 :root,
@@ -107,64 +107,66 @@
   --r-lg: 20px;
 }
 [data-style='pagina'] {
-  --bg: #fbfcff;
-  --soft: #eef2fe;
-  --press: #dce5fc;
-  --line: #dae2f7;
-  --ink: #151c3a;
-  --ink-2: #535e86;
-  --ink-3: #7985ab;
-  --cta: #2f56dc;
-  --tint: #2748c4;
-  --accent: #6a3bd4;
-  --accent-soft: #ebe3fe;
+  --soft: #f8f7fa;
+  --press: #eeebf3;
+  --line: #ebe8f0;
+  --ink: #231c33;
+  --ink-2: #686076;
+  --ink-3: #8d869b;
+  --cta: #4b2a94;
+  --tint: #4b2a94;
+  --accent: #6b3fc4;
+  --accent-soft: #f0eafa;
+  --glow: linear-gradient(90deg, #8c68d6, #4b2a94);
 }
 [data-style='pagina'][data-theme='dark'] {
-  --bg: #0d1120;
-  --soft: #182036;
-  --press: #242e4d;
-  --line: #263152;
-  --ink: #e8ecfc;
-  --ink-2: #a2accd;
-  --ink-3: #7a85a9;
-  --cta: #4166ea;
-  --tint: #9db5ff;
-  --accent: #b9a0ff;
-  --accent-soft: #30265a;
-  --thumb-bg: #323e66;
+  --bg: #15121b;
+  --soft: #211d29;
+  --press: #312b3c;
+  --line: #322c3e;
+  --ink: #ffffff;
+  --ink-2: #b2abbf;
+  --ink-3: #888096;
+  --cta: #7f5ad6;
+  --tint: #cbb8f5;
+  --accent: #cbb8f5;
+  --accent-soft: #352a50;
+  --thumb-bg: #433a55;
+  --glow: linear-gradient(90deg, #7f5bd3, #cbb8f5);
 }
-/* Panel de aeropuerto: siempre de noche, con cifras de cabina de vuelo. */
+/* Panel de aeropuerto: siempre morado, con cifras de cabina de vuelo y botones en blanco. */
 [data-style='salidas'] {
   color-scheme: dark;
-  --bg: #0a0a1b;
-  --soft: #15152e;
-  --press: #232347;
-  --line: #28284f;
-  --ink: #f1f0fd;
-  --ink-2: #a8a8cf;
-  --ink-3: #8080aa;
-  --cta: #a896ff;
-  --on-cta: #130d30;
-  --tint: #b3a4ff;
-  --accent: #8aaaff;
-  --accent-soft: #1f2a59;
-  --thumb-bg: #302f5d;
-  --glow: linear-gradient(90deg, #6d92ff, #b08cff);
-  --good: #7fd3b2; --good-soft: #17392f; --warn: #ffb878; --warn-soft: #42301d; --bad: #ff98a8; --bad-soft: #4a2231;
-  --k-vuelo: #96b6ff; --k-vuelo-bg: #202d5a; --k-alojamiento: #cbadff; --k-alojamiento-bg: #392763; --k-transporte: #aeb9f0; --k-transporte-bg: #2a3055;
-  --k-comida: #f0a5e1; --k-comida-bg: #4a2348; --k-actividad: #86cdee; --k-actividad-bg: #17394e; --k-otro: #b9b4d6; --k-otro-bg: #302b4b;
+  --bg: #2a1263;
+  --soft: #371c7a;
+  --press: #482b94;
+  --line: #4a2e93;
+  --ink: #ffffff;
+  --ink-2: #cfc1f2;
+  --ink-3: #a795d8;
+  --cta: #ffffff;
+  --on-cta: #3d1a92;
+  --tint: #ffffff;
+  --accent: #dccbff;
+  --accent-soft: #46288f;
+  --thumb-bg: #5b3bad;
+  --glow: linear-gradient(90deg, #b694ff, #ffffff);
+  --good: #8fe3c1; --good-soft: #1f4a4e; --warn: #ffc48c; --warn-soft: #573058; --bad: #ffb0bc; --bad-soft: #622462;
+  --k-vuelo: #ffffff; --k-vuelo-bg: #5434a6; --k-alojamiento: #ecd3ff; --k-alojamiento-bg: #5b2c9c; --k-transporte: #ded4f5; --k-transporte-bg: #4a3490;
+  --k-comida: #ffcdfb; --k-comida-bg: #65298f; --k-actividad: #d9cfff; --k-actividad-bg: #44309e; --k-otro: #d6cbee; --k-otro-bg: #463287;
   --r: 6px;
   --r-lg: 10px;
   --num: 'Panel', 'Inter Variable', system-ui, sans-serif;
   --shadow: 0 0 0 1px var(--line);
-  --float: 0 0 0 1px rgb(200 190 255 / 0.1), 0 18px 50px rgb(3 2 16 / 0.7);
+  --float: 0 0 0 1px rgb(230 215 255 / 0.14), 0 18px 50px rgb(16 4 48 / 0.6);
+  --scrim: rgb(16 4 48 / 0.62);
 }
 /* Dentro de lo que flota y de las tarjetas, los campos toman el fondo de allí. */
 .sheet-body, .pop { --field: var(--soft); }
 /* De noche, lo que flota se aclara: así se nota que está encima. */
-[data-theme='dark'] :is(.sheet-body, .pop) { --bg: #1b172f; --soft: #282243; --press: #373059; --line: #373059; }
-[data-style='pagina'][data-theme='dark'] :is(.sheet-body, .pop) { --bg: #141a2e; --soft: #1f2742; --press: #2f3a60; --line: #2f3a60; }
-[data-style='salidas'] :is(.sheet-body, .pop) { --bg: #141430; --soft: #212145; --press: #2f2f5b; --line: #313160; }
+[data-theme='dark'] :is(.sheet-body, .pop) { --bg: #1e162e; --soft: #2a1f40; --press: #3e305a; --line: #3e305a; }
+[data-style='pagina'][data-theme='dark'] :is(.sheet-body, .pop) { --bg: #1d1925; --soft: #282332; --press: #3b3549; --line: #3b3549; }
+[data-style='salidas'] :is(.sheet-body, .pop) { --bg: #341a75; --soft: #43288b; --press: #5537a4; --line: #5537a4; }
 
 :root {
   /* Curvas y tiempos: todo lo que se mueve usa estos. */
@@ -487,7 +489,7 @@ input:not([type='range'], [type='file']):focus, select:focus, textarea:focus { b
   border-radius: calc(var(--r-lg) + 1px); background: color-mix(in srgb, var(--bg) 93%, transparent); backdrop-filter: blur(24px) saturate(1.8);
   box-shadow: var(--float); animation: pop-open 0.28s var(--ease);
 }
-.pop::backdrop { background: rgb(28 16 74 / 0.12); animation: fade var(--fast); }
+.pop::backdrop { background: rgb(38 16 82 / 0.12); animation: fade var(--fast); }
 .pop.leaving { pointer-events: none; animation: pop-close 0.15s ease-in forwards; }
 .pop.leaving::backdrop { animation: fade-out 0.15s forwards; }
 @keyframes pop-open { from { opacity: 0; transform: scale(0.72); } }
@@ -557,7 +559,7 @@ input:not([type='range'], [type='file']):focus, select:focus, textarea:focus { b
 @keyframes toast { from { opacity: 0; transform: translateY(18px) scale(0.94); } }
 @keyframes toast-out { to { opacity: 0; transform: translateY(10px) scale(0.96); } }
 .toast button { font-weight: 650; flex: none; min-height: 32px; padding: 0 4px; margin: -4px -6px -4px 0; color: color-mix(in srgb, var(--accent-soft) 70%, var(--bg)); }
-[data-theme='dark'] .toast button { color: #4b2bb3; }
+[data-theme='dark'] .toast button { color: #5a2bc0; }
 .toast .shut { display: grid; place-items: center; width: 32px; opacity: 0.75; }
 
 .empty { text-align: center; padding: 48px 12px 32px; display: grid; justify-items: center; gap: 8px; }
@@ -571,7 +573,7 @@ input:not([type='range'], [type='file']):focus, select:focus, textarea:focus { b
 .cover img, .contours { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
 .contours rect { fill: var(--tone); }
 .contours path { fill: none; stroke: var(--tone-ink); stroke-width: 1; opacity: 0.55; }
-[data-theme='dark'] .contours, [data-style='salidas'] .contours { filter: brightness(0.5) saturate(1.2); }
+[data-theme='dark'] .contours rect, [data-style='salidas'] .contours rect { fill: color-mix(in srgb, var(--tone-ink) 32%, #1c0d3c); }
 
 /* ---------- Lista de viajes ---------- */
 
@@ -589,8 +591,8 @@ input:not([type='range'], [type='file']):focus, select:focus, textarea:focus { b
 [data-style='portada'] .trip-card.first .pic { aspect-ratio: 4 / 4.4; }
 [data-style='portada'] .trip-card .what { padding: 11px 2px 2px; }
 [data-style='portada'] .trip-card b { font-size: 17px; }
-[data-style='portada'] .trip-card .when { position: absolute; left: 12px; top: 12px; padding: 5px 12px; border-radius: 99px; background: rgb(255 255 255 / 0.94); color: #3f22a0; font-size: 13px; font-weight: 600; }
-[data-style='portada'] .trip-card > .icon-btn { position: absolute; right: 9px; top: 8px; width: 36px; height: 36px; background: rgb(30 16 84 / 0.46); color: #fff; backdrop-filter: blur(10px); }
+[data-style='portada'] .trip-card .when { position: absolute; left: 12px; top: 12px; padding: 5px 12px; border-radius: 99px; background: rgb(255 255 255 / 0.94); color: #4f22b4; font-size: 13px; font-weight: 600; }
+[data-style='portada'] .trip-card > .icon-btn { position: absolute; right: 9px; top: 8px; width: 36px; height: 36px; background: rgb(44 16 92 / 0.46); color: #fff; backdrop-filter: blur(10px); }
 [data-style='portada'] .trip-card > .icon-btn::after { content: ''; position: absolute; inset: -6px; }
 [data-style='portada'] .trip-card.first .what { position: absolute; inset: auto 0 0; padding: 72px 20px 20px; color: #fff; background: var(--shade); border-radius: 0 0 var(--r-lg) var(--r-lg); }
 [data-style='portada'] .trip-card.first b { font-size: 30px; line-height: 1.12; letter-spacing: -0.028em; white-space: normal; text-wrap: balance; }
@@ -872,8 +874,9 @@ input:not([type='range'], [type='file']):focus, select:focus, textarea:focus { b
 /* ---------- Mapa ---------- */
 
 .map { position: relative; z-index: 0; height: min(56vh, 520px); border-radius: var(--r-lg); overflow: hidden; background-color: var(--soft); isolation: isolate; }
-.map .leaflet-tile-pane { filter: grayscale(0.7) sepia(0.35) hue-rotate(192deg) saturate(1.5) brightness(1.02); }
-[data-theme='dark'] .map .leaflet-tile-pane, [data-style='salidas'] .map .leaflet-tile-pane { filter: invert(0.88) grayscale(0.9) sepia(0.6) hue-rotate(200deg) saturate(2.6) brightness(0.8); }
+.map .leaflet-tile-pane { filter: grayscale(0.92) sepia(0.36) hue-rotate(214deg) saturate(1.45) brightness(1.03); }
+[data-theme='dark'] .map .leaflet-tile-pane { filter: invert(0.87) grayscale(1) sepia(0.7) hue-rotate(214deg) saturate(2.2) brightness(0.8); }
+[data-style='salidas'] .map .leaflet-tile-pane { filter: invert(0.82) grayscale(1) sepia(0.8) hue-rotate(216deg) saturate(3.6) brightness(1); }
 /* Los estilos del mapa llegan después que estos: con .map delante mandan los de aquí. */
 .map.leaflet-container { font: inherit; background: var(--soft); }
 .map.leaflet-container .leaflet-control-attribution { font-size: 11px; background: color-mix(in srgb, var(--bg) 85%, transparent); color: var(--ink-2); }
