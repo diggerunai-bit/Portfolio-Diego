@@ -42,7 +42,11 @@ export async function exportBackup(withVideos: boolean, progress: (p: number) =>
   };
   add('datos.json', strToU8(JSON.stringify(dump)));
   const kept = new Set((dump.media as { id: string }[]).map((m) => m.id));
-  for (const [id, b] of thumbs) if (kept.has(id)) add(`miniaturas/${id}`, new Uint8Array(await b.arrayBuffer()));
+  for (const [id, b] of thumbs) {
+    // Sin su miniatura, la foto se sigue viendo: una que no se pueda leer no cuenta como perdida.
+    const data = kept.has(id) && (await b.arrayBuffer().catch(() => undefined));
+    if (data) add(`miniaturas/${id}`, new Uint8Array(data));
+  }
   for (const [i, f] of files.entries()) {
     const row = await get('blobs', f.id);
     const readable = !!row && (await row.blob.slice(0, 1).arrayBuffer().then(() => true, () => false));

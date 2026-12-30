@@ -1,11 +1,13 @@
-import { ExternalLink, MapPin, Search } from 'lucide-react';
-import { useState } from 'react';
+import { CalendarDays, CircleCheck, CircleDashed, Copy, CopyPlus, ExternalLink, MapPin, Navigation, Pencil, Search, Trash2 } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 import { currencies, rate as fx, searchPlaces, type Place } from '../lib/api';
 import { KINDS, KIND_ONE, money } from '../lib/budget';
-import { del, put, uid } from '../lib/db';
-import { mapsRoute } from '../lib/links';
+import { addDays, dayLong, daysBetween } from '../lib/dates';
+import { del, get, put, uid, useLive } from '../lib/db';
+import { mapsRoute, mapsSearch } from '../lib/links';
 import type { Item, Kind, Trip } from '../lib/types';
-import { AirportInput, Field, NumberInput, Seg, Sheet, toast } from '../ui/base';
+import { AirportInput, Field, KindIcon, NumberInput, Oops, Seg, Sheet, toast, useOnce, type Entry } from '../ui/base';
+import { Status } from './Trip';
 
 /** Campo de cambio de moneda compartido por el plan y los gastos. */
 export function useRate(currency: string, base: string, initial?: number) {
@@ -32,7 +34,167 @@ export function RateField({ r, base, amount }: { r: ReturnType<typeof useRate>; 
   );
 }
 
-export function ItemSheet({ trip, item, preset, onClose }: { trip: Trip; item?: Item; preset?: Partial<Item>; onClose: () => void }) {
+interface ItemProps {
+  trip: Trip;
+  item?: Item;
+  preset?: Partial<Item>;
+  /** Días del plan, para poder cambiarlo de día desde el menú. */
+  days?: string[];
+  onClose: () => void;
+}
+/** Lo que ya existe se enseña primero para leerlo, con el código y el sitio a mano. Editar está a un toque. */
+export function ItemSheet(p: ItemProps) {
+  const [editing, setEditing] = useState(!p.item);
+  const live = useLive(async () => (p.item ? await get('items', p.item.id) : undefined), ['items'], [p.item?.id]);
+  const item = live ?? p.item;
+  return editing || !item ? <ItemForm {...p} item={item} /> : <ItemView {...p} item={item} onEdit={() => setEditing(true)} />;
+}
+
+const copy = (text: string) =>
+  void (navigator.clipboard?.writeText(text) ?? Promise.reject()).then(
+    () => toast('Copiado'),
+    () => toast('No se pudo copiar'),
+  );
+const remover = (item: Item, onClose: () => void) => () => {
+  onClose();
+  void del('items', item.id).then(() => toast('Eliminado del plan', { label: 'Deshacer', run: () => void put('items', item) }));
+};
+
+function ItemView({ trip, item, days = [], onEdit, onClose }: ItemProps & { item: Item; onEdit: () => void }) {
+  // Desde que se toca es de la persona: otra búsqueda automática ya no lo cambia.
+  const change = (p: Partial<Item>) => put('items', { ...item, auto: undefined, ...p });
+  const move = (date?: string) => {
+    const nights = item.date && item.endDate ? daysBetween(item.date, item.endDate) : 0;
+    void change({ date, endDate: date && item.endDate ? addDays(date, nights) : undefined }).then(() => toast(date ? `Movido al ${dayLong(date).toLowerCase()}` : 'Se queda sin día'));
+  };
+  const toggle = () => void change({ status: item.status === 'idea' ? 'reservado' : 'idea' });
+  const route = item.lat !== undefined && item.lon !== undefined ? mapsRoute(item.lat, item.lon) : item.place ? mapsSearch(`${item.place}, ${trip.destination}`) : undefined;
+  const stay = item.kind === 'alojamiento';
+  const journey = (item.kind === 'vuelo' || item.leg) && item.from && item.to;
+  const price = (item.price ?? 0) * (item.rate ?? 1);
+  const menu: Entry[] = [
+    { label: 'Editar', icon: Pencil, run: onEdit },
+    { label: item.status === 'idea' ? 'Marcar como reservado' : 'Dejarlo como idea', icon: item.status === 'idea' ? CircleCheck : CircleDashed, run: toggle },
+    days.length > 0 && {
+      label: 'Cambiar de día', icon: CalendarDays, items: [
+        ...days.map((d): Entry => ({ label: dayLong(d), on: d === item.date, run: () => d !== item.date && move(d) })),
+        '-',
+        { label: 'Sin día', on: !item.date, run: () => item.date && move(undefined) },
+      ],
+    },
+    { label: 'Duplicar', icon: CopyPlus, run: () => (onClose(), void put('items', { ...item, id: uid(), auto: undefined, createdAt: Date.now() }).then(() => toast('Duplicado'))) },
+    '-',
+    { label: 'Eliminar', icon: Trash2, bad: true, run: remover(item, onClose) },
+  ];
+  const when = [
+    item.date && (item.endDate && item.endDate !== item.date ? `${dayLong(item.date)}${item.time ? `, ${item.time}` : ''}` : dayLong(item.date)),
+    item.endDate && item.endDate !== item.date ? `${dayLong(item.endDate)}${item.endTime ? `, ${item.endTime}` : ''}` : undefined,
+  ].filter((x): x is string => !!x);
+  const hours = !when[1] && [item.time, item.endTime].filter(Boolean).join(' → ');
+  return (
+    <Sheet
+      title={item.title}
+      menu={menu}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onEdit}>
+            <Pencil size={16} /> Editar
+          </button>
+          {item.link && item.status === 'idea' ? (
+            <a className="btn primary" href={item.link} target="_blank" rel="noopener noreferrer">
+              Abrir enlace <ExternalLink size={16} />
+            </a>
+          ) : route && item.status === 'reservado' ? (
+            <a className="btn primary" href={route} target="_blank" rel="noopener noreferrer">
+              <Navigation size={16} /> Cómo llegar
+            </a>
+          ) : item.status === 'idea' ? (
+            <button type="button" className="btn primary" onClick={toggle}>
+              Ya está reservado
+            </button>
+          ) : null}
+        </>
+      }
+    >
+      <div className="facts">
+        <div className="fact-top">
+          <KindIcon kind={item.kind} />
+          <span className="muted">{KIND_ONE[item.kind]}</span>
+          <Status s={item.status} />
+          {price > 0 && <b className="num">{money(price, trip.currency)}</b>}
+        </div>
+        {journey && (
+          <p className="fact-route num">
+            {item.from} <span aria-hidden>→</span> {item.to}
+          </p>
+        )}
+        <dl>
+          {when[1] ? (
+            <>
+              <Fact name={stay ? 'Entrada' : 'Sale'}>{when[0]}</Fact>
+              <Fact name={stay ? 'Salida' : 'Llega'}>{when[1]}</Fact>
+            </>
+          ) : (
+            <>
+              <Fact name="Día">{when[0] ?? 'Sin día asignado'}</Fact>
+              {hours && (
+                <Fact name="Hora">
+                  <span className="num">{hours}</span>
+                </Fact>
+              )}
+            </>
+          )}
+          {item.place && (
+            <Fact name="Lugar">
+              {item.place}
+              {route && (
+                <a className="link small" href={route} target="_blank" rel="noopener noreferrer">
+                  {item.lat === undefined ? 'Buscar en el mapa' : 'Cómo llegar'}
+                </a>
+              )}
+            </Fact>
+          )}
+          {item.currency && item.currency !== trip.currency && price > 0 && <Fact name="Precio">{money(item.price!, item.currency)}</Fact>}
+          {item.code && (
+            <Fact name="Reserva">
+              <button type="button" className="code num" onClick={() => copy(item.code!)} aria-label={`Copiar el código ${item.code}`}>
+                {item.code} <Copy size={15} aria-hidden />
+              </button>
+            </Fact>
+          )}
+          {item.link && (
+            <Fact name="Enlace">
+              <a className="link" href={item.link} target="_blank" rel="noopener noreferrer">
+                {host(item.link)}
+              </a>
+            </Fact>
+          )}
+          {item.notes?.trim() && (
+            <Fact name="Notas">
+              <span className="pre">{item.notes.trim()}</span>
+            </Fact>
+          )}
+        </dl>
+      </div>
+    </Sheet>
+  );
+}
+const Fact = ({ name, children }: { name: string; children: ReactNode }) => (
+  <div>
+    <dt>{name}</dt>
+    <dd>{children}</dd>
+  </div>
+);
+const host = (url: string) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return url;
+  }
+};
+
+function ItemForm({ trip, item, preset, onClose }: ItemProps) {
   const [t, set] = useState<Partial<Item>>(
     item ?? { kind: 'actividad', status: 'idea', currency: trip.currency, from: trip.origin, to: trip.airport, ...preset },
   );
@@ -47,7 +209,7 @@ export function ItemSheet({ trip, item, preset, onClose }: { trip: Trip; item?: 
 
   const leg = kind === 'transporte' ? t.leg : undefined;
 
-  const save = async () => {
+  const save = useOnce(async () => {
     const title = t.title?.trim() || auto;
     if (!title) return setError('Ponle un nombre para poder guardarlo.');
     if (t.date && t.endDate && t.endDate < t.date) return setError(stay ? 'La salida no puede ser antes de la entrada.' : 'La llegada no puede ser antes de la salida.');
@@ -69,12 +231,7 @@ export function ItemSheet({ trip, item, preset, onClose }: { trip: Trip; item?: 
       auto: undefined,
     } as Item);
     onClose();
-  };
-  const remove = async () => {
-    await del('items', item!.id);
-    onClose();
-    toast('Eliminado del plan', { label: 'Deshacer', run: () => void put('items', item!) });
-  };
+  });
   const find = async () => {
     const q = t.place?.trim() || t.title?.trim();
     if (!q) return;
@@ -91,16 +248,16 @@ export function ItemSheet({ trip, item, preset, onClose }: { trip: Trip; item?: 
 
   return (
     <Sheet
-      title={item ? 'Editar' : 'Añadir al plan'}
+      title={item ? 'Editar' : `Añadir ${KIND_ONE[kind].toLowerCase()}`}
       onClose={onClose}
       footer={
         <>
           {item && (
-            <button type="button" className="btn danger" onClick={() => void remove()}>
+            <button type="button" className="btn danger" onClick={remover(item, onClose)}>
               Eliminar
             </button>
           )}
-          <button type="button" className="btn primary" onClick={() => void save()}>
+          <button type="button" className="btn primary" onClick={() => save()}>
             Guardar
           </button>
         </>
@@ -233,11 +390,7 @@ export function ItemSheet({ trip, item, preset, onClose }: { trip: Trip; item?: 
         <Field label="Notas">
           <textarea value={t.notes ?? ''} onChange={(e) => up({ notes: e.target.value })} />
         </Field>
-        {error && (
-          <p className="failed" role="alert">
-            {error}
-          </p>
-        )}
+        <Oops text={error} />
       </div>
     </Sheet>
   );

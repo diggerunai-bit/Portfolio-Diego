@@ -1,7 +1,7 @@
 import exifr from 'exifr';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { localDateTime } from './dates';
-import { get, put, uid } from './db';
+import { del, get, put, uid, useWaiting } from './db';
 import type { Media, Trip } from './types';
 
 const THUMB = 640;
@@ -105,41 +105,59 @@ export async function addMedia(trip: Trip, file: File): Promise<Media> {
   return row;
 }
 
+/** Cada portada estrena nombre: así la nueva se ve al momento y nadie sigue enseñando la anterior. */
 export async function setCover(trip: Trip, blob: Blob, credit?: string) {
-  const id = trip.cover ?? uid();
+  const id = uid();
   await put('blobs', { id, blob: await shrink(blob, 1600) });
-  await put('trips', { ...((await get('trips', trip.id)) ?? trip), cover: id, coverCredit: credit });
+  const cur = await get('trips', trip.id);
+  // Puede que el viaje se haya borrado mientras se preparaba la foto.
+  if (!cur) return del('blobs', id);
+  await put('trips', { ...cur, cover: id, coverCredit: credit });
+  if (cur.cover) await del('blobs', cur.cover);
 }
 
-/** URL temporal para un Blob; se libera al dejar de usarse. */
-export function useBlobUrl(blob?: Blob) {
+/**
+ * URL temporal para un Blob; se libera al dejar de usarse. Cada lectura de la base da un Blob distinto con lo mismo
+ * dentro: con `key`, la imagen solo se rehace si cambia de verdad.
+ */
+export function useBlobUrl(blob?: Blob, key?: string) {
   const [url, set] = useState<string>();
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!blob) return set(undefined);
     const u = URL.createObjectURL(blob);
     set(u);
     return () => URL.revokeObjectURL(u);
-  }, [blob]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key ?? blob, !blob]);
   return url;
 }
 
-const coverCache = new Map<string, Blob>();
-export function useStoredUrl(id?: string, version?: unknown) {
-  const [blob, set] = useState<Blob | undefined>(id ? coverCache.get(id) : undefined);
+/* Las portadas salen en varias pantallas: su dirección se guarda para que no parpadeen al ir y volver. */
+const urls = new Map<string, string>();
+const KEEP = 24;
+/** URL de un archivo guardado. Los archivos no cambian: si cambia la foto, cambia su nombre. */
+export function useStoredUrl(id?: string) {
+  const [seen, got] = useState<string>();
+  const url = id ? urls.get(id) : undefined;
+  useWaiting(!id || !!url || seen === id);
   useEffect(() => {
+    if (!id || urls.has(id)) return;
     let alive = true;
-    if (!id) set(undefined);
-    else
-      void get('blobs', id).then((r) => {
-        if (!alive) return;
-        if (r) coverCache.set(id, r.blob);
-        set(r?.blob);
-      });
+    void get('blobs', id).then((r) => {
+      if (r && !urls.has(id)) urls.set(id, URL.createObjectURL(r.blob));
+      if (alive) got(id);
+      // Se sueltan las más antiguas, con margen de sobra para lo que cabe en pantalla.
+      for (const [k, u] of urls) {
+        if (urls.size <= KEEP) break;
+        urls.delete(k);
+        URL.revokeObjectURL(u);
+      }
+    });
     return () => {
       alive = false;
     };
-  }, [id, version]);
-  return useBlobUrl(blob);
+  }, [id]);
+  return url;
 }
 
 export const bytes = (n: number) =>

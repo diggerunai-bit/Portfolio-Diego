@@ -1,4 +1,4 @@
-import Anthropic from '@anthropic-ai/sdk';
+import type Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { rate as fxRate, searchCities } from './api';
 import { KIND_LABEL, LEVEL_LABEL, money, nightlyCap, nights, summarize } from './budget';
@@ -8,6 +8,10 @@ import { better, costOf, ROUTES, sortQuestion } from './models';
 import type { AgentAction, AgentId, Chat, ChatTurn, Check, Expense, Item, Route, Trip } from './types';
 
 type Beta = Anthropic.Beta.Messages.BetaMessageParam;
+
+/** La conexión con la IA pesa bastante: solo se carga al preguntar, para que la app abra antes. */
+let SDK: typeof Anthropic | undefined;
+const connect = async (o: ConstructorParameters<typeof Anthropic>[0]) => new (SDK ??= (await import('@anthropic-ai/sdk')).default)({ dangerouslyAllowBrowser: true, ...o });
 
 /* ---------- Asistentes ---------- */
 
@@ -401,15 +405,16 @@ const paint = () => {
 };
 
 function explain(e: unknown): string {
-  if (e instanceof Anthropic.APIError && (e.status === 402 || /credit balance|billing/i.test(e.message)))
+  if (!SDK) return 'No hay conexión con el asistente. Comprueba internet y vuelve a intentarlo.';
+  if (e instanceof SDK.APIError && (e.status === 402 || /credit balance|billing/i.test(e.message)))
     return 'No queda crédito en tu consola de Claude. Si viene con tu plan, se renueva cada mes; si no, añade saldo allí y vuelve a intentarlo.';
-  if (e instanceof Anthropic.AuthenticationError) return 'La clave de IA no es válida. Revísala en Ajustes.';
-  if (e instanceof Anthropic.PermissionDeniedError) return 'Tu clave no tiene permiso para usar este modelo. Prueba con otro en Ajustes.';
-  if (e instanceof Anthropic.NotFoundError) return 'Este modelo no está disponible para tu cuenta. Elige otro en Ajustes.';
-  if (e instanceof Anthropic.RateLimitError) return 'Has llegado al límite de uso de tu cuenta. Espera un poco y vuelve a intentarlo.';
-  if (e instanceof Anthropic.APIConnectionError) return 'No hay conexión con el asistente. Comprueba internet y vuelve a intentarlo.';
-  if (e instanceof Anthropic.InternalServerError) return 'El servicio de IA está saturado. Vuelve a intentarlo en un momento.';
-  if (e instanceof Anthropic.APIError) return `El servicio de IA rechazó la petición: ${e.message}`;
+  if (e instanceof SDK.AuthenticationError) return 'La clave de IA no es válida. Revísala en Ajustes.';
+  if (e instanceof SDK.PermissionDeniedError) return 'Tu clave no tiene permiso para usar este modelo. Prueba con otro en Ajustes.';
+  if (e instanceof SDK.NotFoundError) return 'Este modelo no está disponible para tu cuenta. Elige otro en Ajustes.';
+  if (e instanceof SDK.RateLimitError) return 'Has llegado al límite de uso de tu cuenta. Espera un poco y vuelve a intentarlo.';
+  if (e instanceof SDK.APIConnectionError) return 'No hay conexión con el asistente. Comprueba internet y vuelve a intentarlo.';
+  if (e instanceof SDK.InternalServerError) return 'El servicio de IA está saturado. Vuelve a intentarlo en un momento.';
+  if (e instanceof SDK.APIError) return `El servicio de IA rechazó la petición: ${e.message}`;
   return e instanceof Error ? e.message : 'Algo ha fallado.';
 }
 
@@ -418,12 +423,11 @@ const hasCall = (content: Anthropic.Beta.Messages.BetaContentBlock[]) => content
 /** `fixed` obliga a usar un modelo concreto en este mensaje. */
 export async function send(l: Live, text: string, files: Attachment[] = [], fixed?: Route): Promise<void> {
   if (l.busy) return;
-  const { apiKey, engine } = await getSettings();
-  if (!apiKey) return;
-  const { chat } = l;
-  const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true });
-
+  // Antes de esperar a nada: dos toques seguidos no mandan la pregunta dos veces.
   l.busy = true;
+  const { apiKey, engine } = await getSettings();
+  if (!apiKey) return void (l.busy = false);
+  const { chat } = l;
   l.abort = new AbortController();
   l.status = 'Pensando…';
   const reply: ChatTurn = { role: 'assistant', text: '', searches: [], sources: [], actions: [], cost: 0, from: chat.api.length };
@@ -460,6 +464,7 @@ export async function send(l: Live, text: string, files: Attachment[] = [], fixe
   let retries = 0;
 
   try {
+    const client = await connect({ apiKey });
     let route: Route = fixed ?? { model: engine, effort: 'medium' };
     const auto = !fixed && engine === 'auto';
     if (auto) {
@@ -518,11 +523,11 @@ export async function send(l: Live, text: string, files: Attachment[] = [], fixe
         if (l.abort.signal.aborted) throw e;
         reply.text = before;
         // El principio de la conversación ya no coincide: se repite sin el razonamiento anterior.
-        if (e instanceof Anthropic.BadRequestError && /thinking|prefix|signature/i.test(e.message) && !chat.dropThinking && chat.api.length) {
+        if (e instanceof SDK!.BadRequestError && /thinking|prefix|signature/i.test(e.message) && !chat.dropThinking && chat.api.length) {
           chat.dropThinking = true;
           continue;
         }
-        if (e instanceof Anthropic.APIError || retries++ >= 2) throw e;
+        if (e instanceof SDK!.APIError || retries++ >= 2) throw e;
         continue;
       }
       step++;
@@ -576,7 +581,7 @@ export async function send(l: Live, text: string, files: Attachment[] = [], fixe
     l.abort = undefined;
     chat.updatedAt = Date.now();
     // Si se ha eliminado mientras respondía, no se vuelve a guardar.
-    if (live.get(chat.id) === l) await put('chats', chat);
+    if (live.get(chat.id) === l && (await get('chats', chat.id))) await put('chats', chat);
   }
 }
 
@@ -615,8 +620,12 @@ export async function improve(l: Live): Promise<string | undefined> {
 
 export async function undoAction(chat: Chat, a: AgentAction) {
   if (!a.undo || a.undone) return;
-  if ('trip' in a.undo) await put('trips', a.undo.trip);
-  else await del(a.undo.store, ...a.undo.ids);
+  if ('trip' in a.undo) {
+    // Solo vuelve lo que cambió el asistente: la portada y lo demás se quedan como estén ahora.
+    const { id, start, end, budget, travellers, level } = a.undo.trip;
+    const cur = await get('trips', id);
+    if (cur) await put('trips', { ...cur, start, end, budget, travellers, level });
+  } else await del(a.undo.store, ...a.undo.ids);
   a.undone = true;
   await put('chats', chat);
 }
@@ -624,7 +633,7 @@ export async function undoAction(chat: Chat, a: AgentAction) {
 /** Comprueba la clave con una consulta gratuita. */
 export async function testKey(apiKey: string): Promise<string | null> {
   try {
-    await new Anthropic({ apiKey, dangerouslyAllowBrowser: true, maxRetries: 0 }).models.list({ limit: 1 });
+    await (await connect({ apiKey, maxRetries: 0 })).models.list({ limit: 1 });
     return null;
   } catch (e) {
     return explain(e);

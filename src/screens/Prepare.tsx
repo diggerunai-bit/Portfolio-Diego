@@ -11,7 +11,7 @@ import { bookHotel } from '../lib/hotels';
 import { TIP, tourCost } from '../lib/tours';
 import type { Flight, Hike, Hop, Item, Kind, Leg, Ride, Search, Sight, Stay, Step, StepId, Tour, Trip, Way } from '../lib/types';
 import { reloadVideos } from '../lib/videos';
-import { go, KindIcon, Seg, toast } from '../ui/base';
+import { Fold, go, KindIcon, Pic, Seg, toast, useGrow } from '../ui/base';
 import { NONE_NEAR, OtherButton } from '../ui/Dates';
 import { draft } from './Agents';
 
@@ -60,8 +60,17 @@ export function PrepareTab({ trip, onEditTrip }: { trip: Trip; onEditTrip: () =>
   const items = useLive(() => ofTrip('items', trip.id), ['items'], [trip.id]);
   const expenses = useLive(() => ofTrip('expenses', trip.id), ['expenses'], [trip.id]);
   const settings = useSettings();
-  const box = useRef<HTMLTextAreaElement>(null);
   const [text, setText] = useState(trip.wishes ?? '');
+  const box = useGrow(text);
+  // Los apuntes también se cambian al editar el viaje: si aquí no hay nada a medias, se ponen al día.
+  const known = useRef(trip.wishes ?? '');
+  useEffect(() => {
+    const now = trip.wishes ?? '';
+    if (now === known.current) return;
+    if (text.trim() === known.current) setText(now);
+    known.current = now;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [trip.wishes]);
   const dry = !!live?.s?.dry && !live.run;
   const seek = () => void seekHikes(trip.id).then((ok) => ok && toast('Ya tengo las rutas de montaña'));
   // Las rutas que no llegaron se siguen buscando al terminar y cada vez que se vuelve aquí.
@@ -86,50 +95,92 @@ export function PrepareTab({ trip, onEditTrip }: { trip: Trip; onEditTrip: () =>
   // Buscando lo más barato, se explica por qué la elegida no es la de precio más bajo.
   const lowerBed = bed && bed === s?.stays[0] && trip.level === 'barato' ? s.stays.filter((h) => cost(h) < cost(bed) - 0.5).sort((a, b) => cost(a) - cost(b))[0] : undefined;
 
-  return (
-    <>
-      <section>
-        <div className="section-head">
-          <h2>Apuntes</h2>
-        </div>
+  const form = (
+    <div className="form">
+      <label className="field">
+        <span className="field-label">Apuntes</span>
         <textarea
           ref={box}
           aria-label="Qué quieres hacer en el viaje"
-          rows={4}
+          rows={3}
           value={text}
           placeholder={'Lo que quieras hacer, una cosa por línea:\nVer el Coliseo\nCenar en Trastevere'}
           onChange={(e) => setText(e.target.value)}
           onBlur={() => void save()}
         />
-        <div className="form" style={{ marginTop: 14 }}>
-          <Wants value={trip} onChange={(v) => void get('trips', trip.id).then((cur) => cur && put('trips', { ...cur, ...v }))} />
-        </div>
-        {missing.length > 0 && !over && (
-          <button type="button" className="hint" style={{ marginTop: 10 }} onClick={onEditTrip}>
-            <CalendarDays size={19} />
-            <span>Para buscarlo todo {missing.length > 1 ? 'faltan' : trip.start ? 'falta' : 'faltan'} {missing.join(' y ')}</span>
-            <ChevronRight size={18} />
-          </button>
-        )}
-        {!over && (
-          <button type="button" className={`btn wide${s && !stale ? '' : ' primary'}`} style={{ marginTop: 10 }} disabled={!!run} onClick={start}>
-            {s && !run && <RefreshCw size={17} />}
-            {run ? 'Buscando…' : s ? 'Buscar otra vez' : 'Buscar todo'}
-          </button>
-        )}
-        {!steps && (
-          <p className="muted small" style={{ marginTop: 10 }}>
-            {over ? 'Este viaje ya ha terminado.' : 'Compara avión, tren, autobús y coche, busca dónde dormir dentro de tu presupuesto, elige qué ver, lo reparte por días y te hace la maleta.'}
-          </p>
-        )}
-        {stale && <p className="muted small" style={{ marginTop: 10 }}>Has cambiado el viaje o los apuntes: busca otra vez para poner el plan al día.</p>}
-      </section>
+      </label>
+      <Wants value={trip} onChange={(v) => void get('trips', trip.id).then((cur) => cur && put('trips', { ...cur, ...v }))} />
+    </div>
+  );
+  const button = (
+    <button type="button" className="btn wide primary" style={{ marginTop: 16 }} onClick={start}>
+      {s && <RefreshCw size={17} />}
+      {s ? 'Buscar otra vez' : 'Buscar todo'}
+    </button>
+  );
+  const notes = text.split('\n').filter((l) => l.trim()).length;
+  const brief = [
+    trip.by ? WAYS[trip.by].label : 'Como sea', { no: 'Ciudad', algo: 'Ciudad y naturaleza', mucho: 'Naturaleza' }[trip.outdoors ?? 'no'], notes > 0 && (notes === 1 ? '1 apunte' : `${notes} apuntes`),
+  ].filter(Boolean).join(' · ');
+  return (
+    <>
+      {missing.length > 0 && !over && !run && (
+        <button type="button" className="hint" style={{ marginBottom: 16 }} onClick={onEditTrip}>
+          <CalendarDays size={19} />
+          <span>Para buscarlo todo {missing.length > 1 ? 'faltan' : trip.start ? 'falta' : 'faltan'} {missing.join(' y ')}</span>
+          <ChevronRight size={18} />
+        </button>
+      )}
+      {!run && !s && (
+        <>
+          {!over && (
+            <p className="muted" style={{ marginBottom: 18 }}>
+              Compara avión, tren, autobús y coche, busca dónde dormir dentro de tu presupuesto, elige qué ver, lo reparte por días y te hace la maleta.
+            </p>
+          )}
+          {form}
+          {over ? <p className="muted small" style={{ marginTop: 14 }}>Este viaje ya ha terminado.</p> : button}
+        </>
+      )}
+      {!run && s && (
+        <>
+          {/* Con la búsqueda hecha, primero el resultado. Lo que se pidió queda plegado, a un toque. */}
+          <Fold
+            className="card"
+            title={
+              <>
+                Lo que busco <small>{brief}</small>
+              </>
+            }
+          >
+            {form}
+          </Fold>
+          {!over && !stale && (
+            <div className="bar-row" style={{ margin: '14px 0 0' }}>
+              <span className="muted small">Vistos {seenAt(s.at)}</span>
+              <button type="button" className="btn sm" onClick={start}>
+                <RefreshCw size={16} /> Buscar otra vez
+              </button>
+            </div>
+          )}
+          {stale && !over && (
+            <>
+              <p className="muted small" style={{ marginTop: 14 }}>Has cambiado el viaje o los apuntes: busca otra vez para poner el plan al día.</p>
+              {button}
+            </>
+          )}
+        </>
+      )}
 
       {run && steps && (
-        <section className="section rows" role="status" aria-label="Búsqueda en marcha">
+        <section className="searching" role="status" aria-label="Búsqueda en marcha">
+          <h2>Buscando tu viaje</h2>
+          <p className="muted small">Puedes seguir usando la app: esto continúa solo.</p>
+          <div className="rows cards">
           {STEPS.map(([id, kind, label]) => (
             <StepRow key={id} kind={kind} label={label} step={steps[id]} />
           ))}
+          </div>
         </section>
       )}
 
@@ -172,7 +223,7 @@ export function PrepareTab({ trip, onEditTrip }: { trip: Trip; onEditTrip: () =>
             </div>
           </section>
           <p className="muted small" style={{ marginTop: 16 }}>
-            Precios de Kiwi.com, lastminute.com y trivago vistos {seenAt(s.at)}. Cambian a menudo: confírmalos antes de pagar. Bitácora no reserva ni cobra. Las horas de las visitas son orientativas.
+            Precios de Kiwi.com, lastminute.com y trivago. Cambian a menudo: confírmalos antes de pagar. Bitácora no reserva ni cobra. Las horas de las visitas son orientativas.
           </p>
         </>
       )}
@@ -191,7 +242,7 @@ function StepRow({ kind, label, step }: { kind: Kind | null; label: string; step
         <b>{label}</b>
         <small>{step.text}</small>
       </span>
-      {step.state === 'busca' ? <span className="doing"><i /></span> : step.state === 'hecho' ? <Check size={19} aria-label="Hecho" /> : <CircleAlert size={19} aria-label="Con avisos" />}
+      {step.state === 'busca' ? <span className="doing"><i /></span> : step.state === 'hecho' ? <Check size={19} className="pop-in good" aria-label="Hecho" /> : <CircleAlert size={19} className="pop-in warned" aria-label="Con avisos" />}
     </div>
   );
 }
@@ -216,7 +267,7 @@ function Totals({ trip, items, expenses }: { trip: Trip; items: Item[]; expenses
   const doing = of('actividad');
   const fixed = of('vuelo') + of('alojamiento') + rides;
   if (!fixed && !doing) return null;
-  const left = trip.budget === undefined ? undefined : trip.budget - sum.spent - sum.ideas;
+  const left = trip.budget ? trip.budget - sum.spent - sum.ideas : undefined;
   const days = Math.max(eachDay(trip.start, trip.end).length, 1);
   const m = (n: number) => money(n, trip.currency, 0);
   return (
@@ -424,7 +475,7 @@ function Going({ trip, s, room }: { trip: Trip; s: Search; /** Lo que queda del 
       {rides.length > 0 && (
         <p className="muted small" style={{ marginTop: 10 }}>
           Sales de {from?.name ?? 'tu ciudad'} (
-          <a className="link" href="#/ajustes">
+          <a className="link" href="#/ajustes/viajes">
             cambiar
           </a>
           ). Los precios de tren, autobús y coche son estimados con medias de España. Horarios de{' '}
@@ -638,7 +689,7 @@ function Videos({ trip, s, connected }: { trip: Trip; s: Search; connected: bool
           <div className="rows cards">
             {(all ? list : list.slice(0, 4)).map((v) => (
               <a key={v.id} className="row video" href={`https://www.youtube.com/watch?v=${encodeURIComponent(v.id)}`} target="_blank" rel="noopener noreferrer">
-                <span className="still">{v.thumb ? <img src={v.thumb} alt="" loading="lazy" /> : <Play size={20} />}</span>
+                <span className="still"><Pic src={v.thumb} loading="lazy" other={<Play size={20} />} /></span>
                 <span className="what">
                   <b>{v.title}</b>
                   <small>
@@ -693,7 +744,7 @@ function Videos({ trip, s, connected }: { trip: Trip; s: Search; connected: bool
           <>
             {' '}
             Para ver los de YouTube aquí dentro,{' '}
-            <a className="link" href="#/ajustes?ver=youtube">
+            <a className="link" href="#/ajustes/youtube">
               conéctalo en Ajustes
             </a>
             .
@@ -704,10 +755,9 @@ function Videos({ trip, s, connected }: { trip: Trip; s: Search; connected: bool
   );
 }
 function OutRow({ title, text, url, thumb, item, icon = <Mountain size={20} />, onAdd }: { title: string; text: string; url: string; thumb?: string; item?: Item; icon?: ReactNode; /** Sin ella no se puede añadir. */ onAdd?: () => Promise<unknown> }) {
-  const [lost, setLost] = useState(false);
   return (
     <div className="row out">
-      <span className="shot-small out-pic">{thumb && !lost ? <img src={thumb} alt="" loading="lazy" onError={() => setLost(true)} /> : icon}</span>
+      <span className="shot-small out-pic"><Pic src={thumb} loading="lazy" other={icon} /></span>
       <a className="what" href={url} target="_blank" rel="noopener noreferrer">
         <b>{title}</b>
         <small>{text}</small>
@@ -738,12 +788,9 @@ function Options<T extends { id: string }>({ list, chosen, row, book }: { list: 
         </div>
       )}
       {rest.length > 0 && (
-        <details className="sources more">
-          <summary>
-            {main ? 'Cambiar por otra opción' : 'Ver lo que he encontrado'} ({rest.length})
-          </summary>
+        <Fold className="more" title={`${main ? 'Cambiar por otra opción' : 'Ver lo que he encontrado'} (${rest.length})`}>
           <div className="rows cards">{rest.map((o) => row(o, false))}</div>
-        </details>
+        </Fold>
       )}
     </>
   );
@@ -873,10 +920,9 @@ function FlightRow({ f, trip, main, over, onPick }: { f: Flight; trip: Trip; mai
 }
 function StayRow({ h, trip, main, over, onPick }: { h: Stay; trip: Trip; main: boolean; over?: number; onPick?: () => void }) {
   const n = daysBetween(h.from, h.to);
-  const [lost, setLost] = useState(false);
   return (
     <Pickable onPick={over ? undefined : onPick}>
-      <span className="shot-small">{h.thumb && !lost ? <img src={h.thumb} alt="" loading="lazy" onError={() => setLost(true)} /> : <KindIcon kind="alojamiento" />}</span>
+      <span className="shot-small"><Pic src={h.thumb} loading="lazy" other={<KindIcon kind="alojamiento" />} /></span>
       <span className="what">
         <b>{h.name}</b>
         <small>{main ? stayNote(h) : [h.score > 0 && `${h.score.toLocaleString('es')}/10`, h.stars > 0 && `${h.stars}★`].filter(Boolean).join(' · ')}</small>

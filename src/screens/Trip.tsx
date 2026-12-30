@@ -1,15 +1,17 @@
 import {
-  ArrowLeft, ArrowRight, BedDouble, CalendarDays, CalendarPlus, ChevronRight, Compass, FileText, Image as ImageIcon, Images, ListChecks, Map as MapIcon,
-  ListTodo, MapPin, MoreHorizontal, NotebookPen, MessageCircle, Pencil, Plane, Plus, Share2, Trash2, Users, Wallet,
+  ArrowLeft, ArrowRight, BedDouble, CalendarDays, CalendarPlus, ChevronRight, CircleCheck, Copy, Image as ImageIcon, ImageOff, ImagePlus, LayoutGrid, ListTodo,
+  MapPin, MessageCircle, MoreHorizontal, Pencil, Plane, Plus, Search, Share2, Trash2, Type, Users, Wallet,
 } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { LEVEL_LABEL, missingNights, money, summarize } from '../lib/budget';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { destinationPhoto } from '../lib/api';
+import { KINDS, KIND_ONE, LEVEL_LABEL, missingNights, money, summarize } from '../lib/budget';
 import { countdown, dayLong, dayShort, eachDay, phase, rangeLabel, today } from '../lib/dates';
-import { deleteTrip, get, ofTrip, put, useLive, useSettings } from '../lib/db';
+import { copyTrip, del, deleteTrip, get, ofTrip, put, useLive, useSettings } from '../lib/db';
 import { toICS } from '../lib/ics';
 import { setCover, shareFile } from '../lib/media';
-import type { Item, Trip } from '../lib/types';
-import { Confirm, Cover, Empty, go, KindIcon, Sheet, toast } from '../ui/base';
+import type { Item, Kind, Trip } from '../lib/types';
+import { back, Confirm, Cover, Empty, go, KIND_ICON, KindIcon, MenuButton, Presence, SubNav, toast, type Entry } from '../ui/base';
+import { useSide, useThumb } from '../ui/motion';
 import { GuideTab } from './Guide';
 import { ItemSheet } from './ItemSheet';
 import { DocsTab, NotesTab, PackingTab } from './Lists';
@@ -19,129 +21,210 @@ import { PhotosTab } from './Photos';
 import { PrepareTab } from './Prepare';
 import { TripSheet } from './Trips';
 
-const TABS = [
-  ['plan', 'Plan', CalendarDays], ['preparar', 'Preparar', ListTodo], ['gastos', 'Gastos', Wallet], ['fotos', 'Fotos', Images], ['mapa', 'Mapa', MapIcon], ['guia', 'Guía', Compass],
-  ['maleta', 'Maleta', ListChecks], ['notas', 'Notas', NotebookPen], ['documentos', 'Documentos', FileText],
+/** Apartados de un viaje y, dentro de cada uno, sus pantallas. La primera es la que se abre al tocarlo. */
+const GROUPS = [
+  ['Plan', [['plan', 'Días'], ['mapa', 'Mapa']]],
+  ['Preparar', [['preparar', 'Búsqueda'], ['guia', 'Guía'], ['maleta', 'Maleta']]],
+  ['Gastos', [['gastos', 'Resumen'], ['movimientos', 'Movimientos'], ['cambio', 'Cambio']]],
+  ['Fotos', [['fotos', 'Diario'], ['album', 'Álbum']]],
+  ['Papeles', [['notas', 'Notas'], ['documentos', 'Documentos']]],
 ] as const;
-type Tab = (typeof TABS)[number][0];
+type Tab = (typeof GROUPS)[number][1][number][0];
+const TABS: Tab[] = GROUPS.flatMap(([, subs]) => subs.map(([t]) => t as Tab));
+
+type TripAsk = 'edit' | 'delete';
+/** Lo que se puede hacer con un viaje entero. Es el mismo menú en la lista y dentro del viaje. */
+export function tripMenu(trip: Trip, ask: (s: TripAsk) => void, inside?: Entry[]): Entry[] {
+  const name = trip.title.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || 'viaje';
+  const paint = (p: Promise<unknown>) => void p.then(() => toast('Portada cambiada'), () => toast('No se pudo leer esa imagen'));
+  return [
+    { label: 'Editar viaje', icon: Pencil, run: () => ask('edit') },
+    ...(inside ?? []),
+    {
+      label: 'Portada', icon: ImageIcon, items: [
+        { label: 'Elegir una foto', icon: ImagePlus, file: { accept: 'image/*', run: ([f]) => paint(setCover(trip, f!)) } },
+        {
+          label: `Foto de ${trip.destination}`, hint: 'La de Wikipedia', icon: Search, run: () =>
+            void destinationPhoto(trip.destination).then((p) => (p ? paint(setCover(trip, p.blob, p.credit)) : toast('No hay foto de ese destino')), () => toast('No he podido buscarla. Mira si tienes conexión.')),
+        },
+        !!trip.cover && {
+          label: 'Quitar la foto', icon: ImageOff, run: () =>
+            void get('trips', trip.id).then((cur) => cur && put('trips', { ...cur, cover: undefined, coverCredit: undefined })).then(() => del('blobs', trip.cover!)),
+        },
+      ],
+    },
+    {
+      label: 'Compartir', icon: Share2, items: [
+        {
+          label: 'El plan, como texto', icon: Type, run: () =>
+            void ofTrip('items', trip.id).then(async (items) => {
+              const text = planText(trip, items);
+              if (navigator.share) await navigator.share({ title: trip.title, text }).catch(() => undefined);
+              else await navigator.clipboard.writeText(text).then(() => toast('Plan copiado'), () => toast('No se pudo copiar'));
+            }),
+        },
+        { label: 'Pasar al calendario', icon: CalendarPlus, run: () => void ofTrip('items', trip.id).then((items) => shareFile(new Blob([toICS(trip, items)], { type: 'text/calendar' }), `${name}.ics`)) },
+      ],
+    },
+    '-',
+    { label: 'Duplicar viaje', icon: Copy, run: () => void copyTrip(trip.id).then((id) => id && toast('Viaje duplicado, sin fechas', { label: 'Abrir', run: () => go(`/viaje/${id}`) })) },
+    { label: 'Eliminar viaje', icon: Trash2, bad: true, run: () => ask('delete') },
+  ];
+}
+/** Hojas que abre ese menú. */
+export function TripAsks({ trip, ask, onClose }: { trip: Trip; ask?: TripAsk; onClose: () => void }) {
+  return (
+    <Presence>
+      {ask === 'edit' ? (
+        <TripSheet trip={trip} onClose={onClose} />
+      ) : ask === 'delete' ? (
+        <Confirm
+          title="¿Eliminar este viaje?"
+          text={`Se borrarán «${trip.title}» y todo lo que contiene: plan, gastos, fotos, vídeos y documentos. No se puede deshacer.`}
+          action="Eliminar viaje"
+          onClose={onClose}
+          onYes={() => {
+            if (location.hash.startsWith(`#/viaje/${trip.id}`)) back('/');
+            void deleteTrip(trip.id).then(() => toast('Viaje eliminado'));
+          }}
+        />
+      ) : null}
+    </Presence>
+  );
+}
 
 export function TripScreen({ id, tab: raw }: { id: string; tab?: string }) {
   const trip = useLive(async () => (await get('trips', id)) ?? null, ['trips'], [id]);
-  const [sheet, setSheet] = useState<'menu' | 'edit' | 'delete'>();
+  const [ask, setAsk] = useState<TripAsk>();
+  const main = useRef<HTMLElement>(null);
+  const tab: Tab = TABS.find((t) => t === raw) ?? 'plan';
+  // El apartado nuevo entra por el lado hacia el que se va.
+  const dir = useSide(TABS.indexOf(tab));
+  // Al pasar del título, la barra de arriba lo recoge.
+  const here = !!trip;
+  useLayoutEffect(() => {
+    const title = main.current?.querySelector('.trip-title h1');
+    if (!title) return;
+    const o = new IntersectionObserver(([e]) => main.current?.toggleAttribute('data-stuck', !e!.isIntersecting && e!.boundingClientRect.top < 100), { rootMargin: '-56px 0px 0px 0px' });
+    o.observe(title);
+    return () => o.disconnect();
+  });
   if (trip === undefined) return null;
   if (trip === null)
     return (
       <main className="screen">
         <Empty emoji="🧭" title="Este viaje ya no existe">
-          <a className="btn" href="#/">
+          <button type="button" className="btn" onClick={() => back('/')}>
             Volver a mis viajes
-          </a>
+          </button>
         </Empty>
       </main>
     );
-  const tab: Tab = TABS.find(([t]) => t === raw)?.[0] ?? 'plan';
-  const edit = () => setSheet('edit');
+  const edit = () => setAsk('edit');
+  const days = eachDay(trip.start, trip.end);
+  const inside: Entry[] = [
+    {
+      label: 'Ir a', icon: LayoutGrid, items: GROUPS.flatMap(([, subs], i): Entry[] => [
+        i > 0 && '-', ...subs.map(([t, label]): Entry => ({ label: t === 'preparar' ? 'Buscar viaje' : t === 'plan' ? 'Plan por días' : label, on: t === tab, run: () => go(`/viaje/${id}/${t}`, true) })),
+      ]),
+    },
+    tab === 'plan' && days.length > 2 && {
+      label: 'Ir a un día', icon: CalendarDays, items: days.map((d): Entry => ({ label: dayLong(d), hint: d === today() ? 'Hoy' : undefined, run: () => document.getElementById(`dia-${d}`)?.scrollIntoView({ behavior: 'smooth' }) })),
+    },
+  ];
   return (
-    <main key={trip.id}>
-      <Header trip={trip} onMenu={() => setSheet('menu')} onEdit={edit} />
+    <main ref={main} className="trip" data-ready={here || undefined}>
+      <div className="trip-bar">
+        <button type="button" className="icon-btn" onClick={() => back('/')} aria-label="Volver a viajes">
+          <ArrowLeft size={21} />
+        </button>
+        <b aria-hidden>{trip.title}</b>
+        <a className="icon-btn" href={`#/asistentes?viaje=${trip.id}`} aria-label="Preguntar a un asistente sobre este viaje">
+          <MessageCircle size={20} />
+        </a>
+        <MenuButton label="Opciones del viaje" items={tripMenu(trip, setAsk, inside)}>
+          <MoreHorizontal size={21} />
+        </MenuButton>
+      </div>
+      <Header trip={trip} onEdit={edit} />
       <TabBar id={trip.id} tab={tab} />
       <div className="tab-body">
-        {tab === 'plan' && <PlanTab trip={trip} onEditTrip={edit} />}
-        {tab === 'preparar' && <PrepareTab trip={trip} onEditTrip={edit} />}
-        {tab === 'gastos' && <MoneyTab trip={trip} onEditTrip={edit} />}
-        {tab === 'fotos' && <PhotosTab trip={trip} />}
-        {tab === 'mapa' && <MapTab trip={trip} />}
-        {tab === 'guia' && <GuideTab trip={trip} />}
-        {tab === 'maleta' && <PackingTab trip={trip} />}
-        {tab === 'notas' && <NotesTab trip={trip} />}
-        {tab === 'documentos' && <DocsTab trip={trip} />}
+        <div key={tab} className="tab-in" data-dir={dir}>
+          {tab === 'plan' && <PlanTab trip={trip} onEditTrip={edit} />}
+          {tab === 'preparar' && <PrepareTab trip={trip} onEditTrip={edit} />}
+          {(tab === 'gastos' || tab === 'movimientos' || tab === 'cambio') && <MoneyTab trip={trip} view={tab} onEditTrip={edit} />}
+          {(tab === 'fotos' || tab === 'album') && <PhotosTab trip={trip} view={tab} />}
+          {tab === 'mapa' && <MapTab trip={trip} />}
+          {tab === 'guia' && <GuideTab trip={trip} />}
+          {tab === 'maleta' && <PackingTab trip={trip} />}
+          {tab === 'notas' && <NotesTab trip={trip} />}
+          {tab === 'documentos' && <DocsTab trip={trip} />}
+        </div>
       </div>
-      {tab === 'plan' && (
-        <a className="ask" href={`#/asistentes?viaje=${trip.id}`} aria-label="Preguntar a un asistente sobre este viaje">
-          <MessageCircle size={23} />
-        </a>
-      )}
-      {sheet === 'menu' && <Menu trip={trip} onClose={() => setSheet(undefined)} open={setSheet} />}
-      {sheet === 'edit' && <TripSheet trip={trip} onClose={() => setSheet(undefined)} />}
-      {sheet === 'delete' && (
-        <Confirm
-          title="¿Eliminar este viaje?"
-          text={`Se borrarán «${trip.title}» y todo lo que contiene: plan, gastos, fotos, vídeos y documentos. No se puede deshacer.`}
-          action="Eliminar viaje"
-          onClose={() => setSheet(undefined)}
-          onYes={() => {
-            go('/', true);
-            void deleteTrip(trip.id).then(() => toast('Viaje eliminado'));
-          }}
-        />
-      )}
+      <TripAsks trip={trip} ask={ask} onClose={() => setAsk(undefined)} />
     </main>
   );
 }
 
 function TabBar({ id, tab }: { id: string; tab: Tab }) {
-  const ref = useRef<HTMLElement>(null);
+  const [group, subs] = GROUPS.find(([, s]) => s.some(([t]) => t === tab))!;
+  const ref = useThumb<HTMLElement>('[aria-current]', group);
+  const sub = useRef<HTMLDivElement>(null);
   const first = useRef(true);
   // Se mira antes de cambiar: el apartado nuevo llega vacío, la página se encoge un instante y la posición ya no es la buena.
   const before = scrollY;
+  /** Dónde queda la página con las pestañas arriba del todo y el apartado empezando justo debajo. */
+  const top = () => sub.current!.offsetTop - ref.current!.offsetHeight - (document.querySelector<HTMLElement>('.trip-bar')?.offsetHeight ?? 0);
   useEffect(() => {
-    const nav = ref.current!;
-    const cur = nav.querySelector<HTMLElement>('[aria-current]');
-    if (cur) nav.scrollTo({ left: cur.offsetLeft - nav.clientWidth / 2 + cur.offsetWidth / 2, behavior: 'smooth' });
     // Al cambiar de apartado se empieza por arriba, sin volver a enseñar la portada si ya se había pasado.
     if (first.current) first.current = false;
-    else {
-      const top = (nav.nextElementSibling as HTMLElement).offsetTop - nav.offsetHeight;
-      if (before > top) scrollTo(0, top);
-    }
+    else if (before > top()) scrollTo(0, top());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab]);
+  // Cambiar de apartado no debe llenar el historial: «atrás» vuelve a la lista de viajes.
+  const open = (t: string) => {
+    if (t !== tab) go(`/viaje/${id}/${t}`, true);
+    else scrollTo({ top: scrollY > top() + 4 ? top() : 0, behavior: 'smooth' });
+  };
   return (
-    <nav className="trip-tabs" ref={ref} aria-label="Apartados del viaje">
-      {TABS.map(([t, label, Icon]) => (
-        <a
-          key={t}
-          href={`#/viaje/${id}/${t}`}
-          aria-current={t === tab ? 'page' : undefined}
-          onClick={(e) => {
-            // Cambiar de apartado no debe llenar el historial: «atrás» vuelve a la lista de viajes.
-            e.preventDefault();
-            go(`/viaje/${id}/${t}`, true);
-          }}
-        >
-          <Icon size={17} aria-hidden /> {label}
-        </a>
-      ))}
-    </nav>
+    <>
+      <nav className="trip-tabs" ref={ref} aria-label="Apartados del viaje">
+        {GROUPS.map(([label, [[t]]]) => (
+          <a
+            key={t}
+            href={`#/viaje/${id}/${t}`}
+            aria-current={label === group ? 'page' : undefined}
+            onClick={(e) => {
+              e.preventDefault();
+              open(t);
+            }}
+          >
+            {label}
+          </a>
+        ))}
+      </nav>
+      <div className="sub" ref={sub}>
+        <SubNav key={group} label={group} value={tab} options={subs.map(([t, label]) => ({ id: t, label, href: `#/viaje/${id}/${t}`, onClick: () => open(t) }))} />
+      </div>
+    </>
   );
 }
 
-function Header({ trip, onMenu, onEdit }: { trip: Trip; onMenu: () => void; onEdit: () => void }) {
+function Header({ trip, onEdit }: { trip: Trip; onEdit: () => void }) {
   const style = useSettings()?.style;
   const sum = useLive(async () => summarize(trip, await ofTrip('items', trip.id), await ofTrip('expenses', trip.id)), ['items', 'expenses', 'trips'], [trip]);
-  const bar = (
-    <div className="trip-bar">
-      <a className="icon-btn" href="#/" aria-label="Volver a viajes">
-        <ArrowLeft size={21} />
-      </a>
-      <button type="button" className="icon-btn" onClick={onMenu} aria-label="Opciones del viaje">
-        <MoreHorizontal size={21} />
-      </button>
-    </div>
-  );
   const credit = trip.cover && trip.coverCredit && (
     <a className="credit" href={trip.coverCredit} target="_blank" rel="noopener noreferrer">
       Foto: Wikipedia
     </a>
   );
   const left = sum?.left;
-  const budget = left === undefined ? 'Sin límite' : `${money(Math.abs(left), trip.currency, 0)}`;
+  const budget = !sum ? '…' : left === undefined ? 'Sin límite' : money(Math.abs(left), trip.currency, 0);
   const budgetLabel = left === undefined ? 'Presupuesto' : left < 0 ? 'De más' : 'Te quedan';
 
   if (style === 'salidas')
     return (
       <header className="trip-head">
-        {bar}
         <div className="route">
           <span>{trip.origin ?? '---'}</span>
           <ArrowRight size={30} aria-hidden />
@@ -156,11 +239,11 @@ function Header({ trip, onMenu, onEdit }: { trip: Trip; onMenu: () => void; onEd
             <small>Fechas</small>
             <b>{trip.start ? (trip.end && trip.end !== trip.start ? `${dayShort(trip.start)}–${dayShort(trip.end)}` : dayShort(trip.start)) : '--'}</b>
           </button>
-          <div>
+          <button type="button" onClick={onEdit}>
             <small>Estado</small>
             <b>{countdown(trip.start, trip.end)}</b>
-          </div>
-          <button type="button" onClick={onEdit}>
+          </button>
+          <button type="button" onClick={() => go(`/viaje/${trip.id}/gastos`, true)}>
             <small>{budgetLabel}</small>
             <b>{budget}</b>
           </button>
@@ -171,7 +254,6 @@ function Header({ trip, onMenu, onEdit }: { trip: Trip; onMenu: () => void; onEd
   if (style === 'pagina')
     return (
       <header className="trip-head">
-        {bar}
         <div className="pic">
           <Cover trip={trip} />
           {credit}
@@ -184,40 +266,37 @@ function Header({ trip, onMenu, onEdit }: { trip: Trip; onMenu: () => void; onEd
         </div>
         <div className="props">
           <Prop icon={<CalendarDays size={16} />} name="Fechas" onClick={onEdit}>
-            {rangeLabel(trip.start, trip.end)} {trip.start && <span className="tag" style={{ marginLeft: 4 }}>{countdown(trip.start, trip.end)}</span>}
+            {rangeLabel(trip.start, trip.end)} {trip.start && <span className="tag">{countdown(trip.start, trip.end)}</span>}
           </Prop>
           <Prop icon={<MapPin size={16} />} name="Destino" onClick={onEdit}>
             {trip.destination}
           </Prop>
-          <Prop icon={<Wallet size={16} />} name={budgetLabel} onClick={onEdit}>
+          <Prop icon={<Wallet size={16} />} name={budgetLabel} onClick={() => go(`/viaje/${trip.id}/gastos`, true)}>
             <span className="num">{budget}</span>
           </Prop>
           <Prop icon={<Users size={16} />} name="Viajeros" onClick={onEdit}>
-            {trip.travellers} <span className="tag" style={{ marginLeft: 4 }}>{LEVEL_LABEL[trip.level]}</span>
+            {trip.travellers} <span className="tag">{LEVEL_LABEL[trip.level]}</span>
           </Prop>
         </div>
       </header>
     );
 
   return (
-    <>
-      <header className="trip-head">
-        {bar}
-        <div className="pic">
-          <Cover trip={trip} />
-          {credit}
-        </div>
+    <header className="trip-head">
+      <div className="pic">
+        <Cover trip={trip} />
+        {credit}
         <div className="trip-title">
           <h1>{trip.title}</h1>
           <p>{[trip.destination !== trip.title && trip.destination, rangeLabel(trip.start, trip.end)].filter(Boolean).join(' · ')}</p>
         </div>
-      </header>
+      </div>
       <div className="stats">
-        <div>
+        <button type="button" onClick={onEdit}>
           <b>{countdown(trip.start, trip.end)}</b>
           <small>{trip.travellers === 1 ? '1 viajero' : `${trip.travellers} viajeros`}</small>
-        </div>
-        <button type="button" onClick={onEdit}>
+        </button>
+        <button type="button" onClick={() => go(`/viaje/${trip.id}/gastos`, true)}>
           <b>{budget}</b>
           <small>{budgetLabel}</small>
         </button>
@@ -226,7 +305,7 @@ function Header({ trip, onMenu, onEdit }: { trip: Trip; onMenu: () => void; onEd
           <small>Nivel</small>
         </button>
       </div>
-    </>
+    </header>
   );
 }
 function Prop({ icon, name, onClick, children }: { icon: ReactNode; name: string; onClick: () => void; children: ReactNode }) {
@@ -251,60 +330,23 @@ function planText(trip: Trip, items: Item[]): string {
   return out.join('\n').trim();
 }
 
-function Menu({ trip, onClose, open }: { trip: Trip; onClose: () => void; open: (s: 'edit' | 'delete') => void }) {
-  const safeName = trip.title.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || 'viaje';
-  return (
-    <Sheet title={trip.title} onClose={onClose}>
-      <div className="menu">
-        <button type="button" onClick={() => open('edit')}>
-          <Pencil size={20} /> Editar viaje
-        </button>
-        <label>
-          <ImageIcon size={20} /> Cambiar portada
-          <input
-            type="file"
-            accept="image/*"
-            className="sr"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) void setCover(trip, f).then(() => toast('Portada cambiada'), () => toast('No se pudo leer esa imagen'));
-              onClose();
-            }}
-          />
-        </label>
-        <button
-          type="button"
-          onClick={() => {
-            void ofTrip('items', trip.id).then((items) => shareFile(new Blob([toICS(trip, items)], { type: 'text/calendar' }), `${safeName}.ics`));
-            onClose();
-          }}
-        >
-          <CalendarPlus size={20} /> Pasar al calendario
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            void ofTrip('items', trip.id).then(async (items) => {
-              const text = planText(trip, items);
-              if (navigator.share) await navigator.share({ title: trip.title, text }).catch(() => undefined);
-              else await navigator.clipboard.writeText(text).then(() => toast('Plan copiado'), () => toast('No se pudo copiar'));
-            });
-            onClose();
-          }}
-        >
-          <Share2 size={20} /> Compartir el plan
-        </button>
-        <button type="button" className="bad" onClick={() => open('delete')}>
-          <Trash2 size={20} /> Eliminar viaje
-        </button>
-      </div>
-    </Sheet>
-  );
-}
-
 /* ---------- Plan ---------- */
 
 const byTime = (a: Item, b: Item) => (a.time ?? '99').localeCompare(b.time ?? '99') || a.createdAt - b.createdAt;
+
+/** Lo reservado se marca con un visto pequeño; lo que hay que ver de un vistazo es lo que aún es una idea. */
+export const Status = ({ s }: { s: Item['status'] }) =>
+  s === 'reservado' ? (
+    <span className="ok">
+      <CircleCheck size={16} aria-hidden />
+      <span className="sr">Reservado</span>
+    </span>
+  ) : (
+    <span className="tag">Idea</span>
+  );
+
+/** «Añadir» pregunta primero qué es, y el formulario ya sale con lo suyo. */
+const kindMenu = (onPick: (kind: Kind) => void): Entry[] => KINDS.map((k) => ({ label: KIND_ONE[k], icon: KIND_ICON[k], run: () => onPick(k) }));
 
 function PlanItem({ item, trip, onOpen }: { item: Item; trip: Trip; onOpen: () => void }) {
   const board = useSettings()?.style === 'salidas';
@@ -329,8 +371,8 @@ function PlanItem({ item, trip, onOpen }: { item: Item; trip: Trip; onOpen: () =
         )}
       </span>
       <span className="end">
-        {item.price !== undefined && item.price > 0 && <span className="num">{money(item.price * (item.rate ?? 1), trip.currency)}</span>}
-        <span className={`tag${item.status === 'reservado' ? ' good' : ''}`}>{item.status === 'reservado' ? 'Reservado' : 'Idea'}</span>
+        {!!item.price && <span className="num">{money(item.price * (item.rate ?? 1), trip.currency)}</span>}
+        <Status s={item.status} />
       </span>
     </button>
   );
@@ -356,38 +398,46 @@ function PlanTab({ trip, onEditTrip }: { trip: Trip; onEditTrip: () => void }) {
   const missing = phase(trip.start, trip.end) === 'pasado' ? 0 : missingNights(trip, items);
   const noFlight = trip.start && phase(trip.start, trip.end) === 'futuro' && !items.some((i) => i.kind === 'vuelo' || i.kind === 'transporte');
 
+  const plan = (list: Item[]) => (
+    <div className="items">
+      {list.map((i) => (
+        <PlanItem key={i.id} item={i} trip={trip} onOpen={() => setSheet({ item: i })} />
+      ))}
+    </div>
+  );
+  const todo = [
+    search === null && !trip.demo && phase(trip.start, trip.end) === 'futuro' && (
+      <a key="buscar" className="hint" href={`#/viaje/${trip.id}/preparar`} onClick={(e) => (e.preventDefault(), go(`/viaje/${trip.id}/preparar`, true))}>
+        <ListTodo size={19} />
+        <span>Buscar cómo llegar, dónde dormir y qué ver</span>
+        <ChevronRight size={18} />
+      </a>
+    ),
+    !trip.start && (
+      <button key="fechas" type="button" className="hint" onClick={onEditTrip}>
+        <CalendarDays size={19} />
+        <span>Pon fechas para ver el plan por días</span>
+        <ChevronRight size={18} />
+      </button>
+    ),
+    noFlight && (
+      <a key="llegar" className="hint" href={`#/buscar?viaje=${trip.id}&ver=vuelos`}>
+        <Plane size={19} />
+        <span>Falta decidir cómo llegar</span>
+        <ChevronRight size={18} />
+      </a>
+    ),
+    missing > 0 && (
+      <a key="dormir" className="hint" href={`#/buscar?viaje=${trip.id}&ver=alojamiento`}>
+        <BedDouble size={19} />
+        <span>{missing === 1 ? 'Falta alojamiento para 1 noche' : `Falta alojamiento para ${missing} noches`}</span>
+        <ChevronRight size={18} />
+      </a>
+    ),
+  ].filter(Boolean);
   return (
     <>
-      <div className="hints">
-        {search === null && !trip.demo && phase(trip.start, trip.end) === 'futuro' && (
-          <a className="hint" href={`#/viaje/${trip.id}/preparar`}>
-            <ListTodo size={19} />
-            <span>Buscar cómo llegar, dónde dormir y qué ver</span>
-            <ChevronRight size={18} />
-          </a>
-        )}
-        {!trip.start && (
-          <button type="button" className="hint" onClick={onEditTrip}>
-            <CalendarDays size={19} />
-            <span>Pon fechas para ver el plan por días</span>
-            <ChevronRight size={18} />
-          </button>
-        )}
-        {noFlight && (
-          <a className="hint" href={`#/buscar?viaje=${trip.id}&ver=vuelos`}>
-            <Plane size={19} />
-            <span>Falta decidir cómo llegar</span>
-            <ChevronRight size={18} />
-          </a>
-        )}
-        {missing > 0 && (
-          <a className="hint" href={`#/buscar?viaje=${trip.id}&ver=alojamiento`}>
-            <BedDouble size={19} />
-            <span>{missing === 1 ? 'Falta alojamiento para 1 noche' : `Falta alojamiento para ${missing} noches`}</span>
-            <ChevronRight size={18} />
-          </a>
-        )}
-      </div>
+      {todo.length > 0 && <div className="hints">{todo}</div>}
 
       {days.map((d) => {
         const list = items.filter((i) => i.date === d).sort(byTime);
@@ -400,14 +450,11 @@ function PlanTab({ trip, onEditTrip }: { trip: Trip; onEditTrip: () => void }) {
                 {dayLong(d)}
                 <small>{d === now ? 'Hoy' : n > 0 ? `Día ${n}` : ''}</small>
               </h3>
-              <button type="button" className="icon-btn" aria-label={`Añadir al ${dayLong(d)}`} onClick={() => setSheet({ preset: { date: d } })}>
+              <MenuButton label={`Añadir al ${dayLong(d)}`} title={dayLong(d)} items={kindMenu((kind) => setSheet({ preset: { date: d, kind } }))}>
                 <Plus size={19} />
-              </button>
+              </MenuButton>
             </div>
-            {list.length === 0 && <p className="nothing">Día libre</p>}
-            {list.map((i) => (
-              <PlanItem key={i.id} item={i} trip={trip} onOpen={() => setSheet({ item: i })} />
-            ))}
+            {list.length ? plan(list) : <p className="nothing">Día libre</p>}
             {stay && (
               <p className="stay">
                 <BedDouble size={15} aria-hidden /> Duermes en {stay.title}
@@ -417,20 +464,18 @@ function PlanTab({ trip, onEditTrip }: { trip: Trip; onEditTrip: () => void }) {
         );
       })}
 
-      {(loose.length > 0 || days.length === 0) && (
+      {loose.length > 0 && (
         <section className="day">
           <div className="day-head">
             <h3>Sin día asignado</h3>
           </div>
-          {loose.map((i) => (
-            <PlanItem key={i.id} item={i} trip={trip} onOpen={() => setSheet({ item: i })} />
-          ))}
+          {plan(loose)}
         </section>
       )}
-      <button type="button" className="new" style={{ marginTop: 14 }} onClick={() => setSheet({})}>
+      <MenuButton label="Añadir vuelo, hotel, actividad…" title="¿Qué quieres añadir?" className="new" items={kindMenu((kind) => setSheet({ preset: { kind } }))}>
         <Plus size={18} /> Añadir vuelo, hotel, actividad…
-      </button>
-      {sheet && <ItemSheet trip={trip} {...sheet} onClose={() => setSheet(undefined)} />}
+      </MenuButton>
+      <Presence>{sheet && <ItemSheet trip={trip} {...sheet} days={days} onClose={() => setSheet(undefined)} />}</Presence>
     </>
   );
 }

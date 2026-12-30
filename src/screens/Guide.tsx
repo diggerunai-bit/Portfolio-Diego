@@ -1,10 +1,10 @@
-import { ExternalLink, Landmark, Plus } from 'lucide-react';
+import { Check, ExternalLink, Landmark, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { guide, sights, sky, useAsync, weather } from '../lib/api';
 import { dayShort, weekday } from '../lib/dates';
 import { essentialsLinks } from '../lib/links';
 import type { Sight, Trip } from '../lib/types';
-import { Loading, Md } from '../ui/base';
+import { Loading, Md, Pic } from '../ui/base';
 import { LinkRows } from './Explore';
 import { saveIdea } from './Trip';
 
@@ -23,7 +23,7 @@ export function Weather({ trip }: { trip: Trip }) {
       <div className="section-head">
         <h2>El tiempo</h2>
       </div>
-      {!w.data && <Loading what="el tiempo" error={w.error} retry={w.retry} />}
+      {!w.data && <Loading what="el tiempo" like="tiempo" error={w.error} retry={w.retry} />}
       {w.data && (
         <>
           <p className="muted small" style={{ marginBottom: 10 }}>
@@ -66,21 +66,21 @@ export function Sights({ lat, lon, trip }: { lat: number; lon: number; trip?: Tr
   const add = (x: Sight) => {
     if (!trip) return;
     setAdded((a) => [...a, x.title]);
-    void saveIdea(trip, { title: x.title, place: x.title, lat: x.lat, lon: x.lon, link: x.url });
+    void saveIdea(trip, { title: x.title, place: x.title, lat: x.lat, lon: x.lon, link: x.url }).catch(() => setAdded((a) => a.filter((t) => t !== x.title)));
   };
   return (
     <>
       <div className="sights">
         {s.data.slice(0, n).map((x) => (
           <div key={x.title} className="sight">
-            <span className="thumb">{x.thumb ? <img src={x.thumb} alt="" loading="lazy" /> : <Landmark size={24} />}</span>
+            <span className="thumb"><Pic src={x.thumb} loading="lazy" other={<Landmark size={24} />} /></span>
             <a href={x.url} target="_blank" rel="noopener noreferrer">
               <b>{x.title}</b>
               <small>{x.description}</small>
             </a>
             {trip && (
               <button type="button" className="icon-btn" disabled={added.includes(x.title)} aria-label={`Añadir ${x.title} al plan`} onClick={() => add(x)}>
-                {added.includes(x.title) ? '✓' : <Plus size={20} />}
+                {added.includes(x.title) ? <Check size={20} className="pop-in" /> : <Plus size={20} />}
               </button>
             )}
           </div>
@@ -117,7 +117,7 @@ export function GuideTab({ trip }: { trip: Trip }) {
           <h2>Sobre {trip.destination}</h2>
         </div>
         {g.data === undefined ? (
-          <Loading what="la guía" error={g.error} retry={g.retry} />
+          <Loading what="la guía" like="texto" error={g.error} retry={g.retry} />
         ) : g.data === null ? (
           <p className="muted">No hay guía de este destino. Pregunta al guía local desde Asistentes.</p>
         ) : (

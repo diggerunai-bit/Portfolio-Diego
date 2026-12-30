@@ -1,12 +1,13 @@
-import { ArrowUpRight, ChevronDown, LocateFixed, Plus, Sparkles } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { airport, nearestAirport } from '../lib/airports';
+import { ArrowUpRight, BedDouble, BusFront, ChevronDown, ChevronRight, FileCheck, LocateFixed, Mountain, Plane, Plus, Sparkles, Ticket, TramFront, UtensilsCrossed, type LucideIcon } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { airport, cityName, nearestAirport } from '../lib/airports';
 import { LEVELS, LEVEL_LABEL, levelText, money, nightlyCap } from '../lib/budget';
 import { dayLong, rangeLabel, today } from '../lib/dates';
 import { all, useLive, useSettings } from '../lib/db';
 import { activityLinks, essentialsLinks, flightLinks, foodLinks, landLinks, outdoorLinks, stayLinks, transportLinks, type Link, type Query } from '../lib/links';
 import type { AgentId, Kind, Level, Trip } from '../lib/types';
-import { AirportInput, CityInput, Empty, Field, go, NumberInput, toast, TripPicker } from '../ui/base';
+import { AirportInput, CityInput, Empty, Field, go, MenuButton, NumberInput, Presence, Sheet, Slide, Stepper, toast, TripPicker, type Entry } from '../ui/base';
+import { useSide } from '../ui/motion';
 import { draft } from './Agents';
 import { Sights } from './Guide';
 import { ItemSheet } from './ItemSheet';
@@ -29,8 +30,9 @@ export function LinkRows({ links }: { links: Link[] }) {
 }
 
 const VIEWS = [
-  ['vuelos', 'Vuelos'], ['tierra', 'Tren, bus y coche'], ['alojamiento', 'Alojamiento'], ['planes', 'Qué hacer'], ['aire', 'Aire libre'], ['comida', 'Comer'], ['transporte', 'Moverse'], ['util', 'Trámites'],
-] as const;
+  ['vuelos', 'Vuelos', Plane], ['tierra', 'Tren, bus y coche', BusFront], ['alojamiento', 'Alojamiento', BedDouble], ['planes', 'Qué hacer', Ticket],
+  ['aire', 'Aire libre', Mountain], ['comida', 'Comer', UtensilsCrossed], ['transporte', 'Moverse', TramFront], ['util', 'Trámites', FileCheck],
+] as const satisfies readonly (readonly [string, string, LucideIcon])[];
 type View = (typeof VIEWS)[number][0];
 const SAVE: Record<View, Kind> = { vuelos: 'vuelo', tierra: 'transporte', aire: 'actividad', alojamiento: 'alojamiento', planes: 'actividad', comida: 'comida', transporte: 'transporte', util: 'otro' };
 
@@ -72,6 +74,8 @@ export function Explore({ query }: { query: URLSearchParams }) {
   const [open, setOpen] = useState(kept?.open ?? true);
   const [cities, setCities] = useState<{ from?: string }>({});
   const [saving, setSaving] = useState(false);
+  const [typing, setTyping] = useState(false);
+  const chips = useRef<HTMLDivElement>(null);
   const wanted = query.get('viaje');
   const wantedView = query.get('ver');
 
@@ -87,12 +91,19 @@ export function Explore({ query }: { query: URLSearchParams }) {
     // Se aplica al llegar desde un viaje, no cada vez que cambia la lista.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [!!trips, wanted, wantedView]);
+  const side = useSide(VIEWS.findIndex(([v]) => v === view));
   useEffect(() => {
     kept = { form, view, open };
   }, [form, view, open]);
+  // La categoría elegida queda siempre a la vista en su tira, sin mover la página.
+  useEffect(() => {
+    const box = chips.current;
+    const on = box?.querySelector<HTMLElement>('[aria-selected=true]');
+    if (on) box!.scrollTo({ left: on.offsetLeft - (box!.clientWidth - on.offsetWidth) / 2, behavior: 'smooth' });
+  }, [view, !!trips, !!settings]);
   const origin = form.origin ?? settings?.origin;
   useEffect(() => {
-    void airport(origin).then((a) => setCities({ from: a?.city }));
+    void airport(origin).then((a) => setCities({ from: a && cityName(a) }));
   }, [origin]);
   if (!settings || !trips) return null;
 
@@ -131,15 +142,18 @@ export function Explore({ query }: { query: URLSearchParams }) {
     draft.text = text;
     go(`/asistentes/${agentId}${trip ? `?viaje=${trip.id}` : ''}`);
   };
-  const near = () =>
-    navigator.geolocation?.getCurrentPosition(
+  const near = () => {
+    toast('Buscando dónde estás…');
+    navigator.geolocation.getCurrentPosition(
       ({ coords }) => {
         up({ tripId: undefined, to: 'Cerca de mí', lat: coords.latitude, lon: coords.longitude, dest: undefined });
         setView('planes');
         setOpen(false);
       },
-      () => toast('No tengo permiso para ver tu ubicación'),
+      (e) => toast(e.code === e.PERMISSION_DENIED ? 'No tengo permiso para ver tu ubicación' : 'No he podido saber dónde estás'),
+      { timeout: 15000, maximumAge: 300000 },
     );
+  };
 
   return (
     <main className="screen">
@@ -164,59 +178,59 @@ export function Explore({ query }: { query: URLSearchParams }) {
         )}
       </header>
 
-      {!open ? (
-        <button type="button" className="hint" onClick={() => setOpen(true)}>
-          <span>{trip?.emoji ?? '📍'}</span>
-          <span>
-            <b>{form.to}</b>
-            <br />
-            <span className="muted small">
-              {rangeLabel(form.start, form.end)} · {form.adults === 1 ? '1 viajero' : `${form.adults} viajeros`}
-            </span>
+      <div className="search-box">
+        <button type="button" className="search-head" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <span className="emoji" aria-hidden>
+            {trip?.emoji ?? '📍'}
           </span>
-          <ChevronDown size={18} />
+          <span className="what">
+            <b>{form.to || '¿A dónde vas?'}</b>
+            <small>
+              {rangeLabel(form.start, form.end)} · {form.adults === 1 ? '1 viajero' : `${form.adults} viajeros`}
+            </small>
+          </span>
+          <ChevronDown size={18} aria-hidden />
         </button>
-      ) : (
-        <div className="search-form">
-          <Field label="Destino">
-            <CityInput
-              value={form.to}
-              placeholder="Ciudad o región"
-              onChange={(to, p) => {
-                up(p ? { to, lat: p.lat, lon: p.lon, dest: undefined } : { to, lat: undefined, lon: undefined, dest: undefined });
-                if (p) void nearestAirport(p.lat, p.lon).then((a) => a && up({ dest: a.code }));
-              }}
-            />
-          </Field>
-          <div className="cols">
-            <Field label="Sales de">
-              <AirportInput key={form.tripId ?? 'libre'} code={origin} onChange={(a) => up({ origin: a?.code })} />
+        <Slide open={open}>
+          <div className="form">
+            <Field label="Destino">
+              <CityInput
+                value={form.to}
+                placeholder="Ciudad o región"
+                onChange={(to, p) => {
+                  up(p ? { to, lat: p.lat, lon: p.lon, dest: undefined } : { to, lat: undefined, lon: undefined, dest: undefined });
+                  if (p) void nearestAirport(p.lat, p.lon).then((a) => a && up({ dest: a.code }));
+                }}
+              />
             </Field>
-            <Field label="Llegas a">
-              <AirportInput key={form.dest ?? '-'} code={form.dest} onChange={(a) => up({ dest: a?.code })} />
-            </Field>
-            <Field label="Ida">
-              <input type="date" value={form.start ?? ''} onChange={(e) => up({ start: e.target.value || undefined, end: form.end && e.target.value > form.end ? undefined : form.end })} />
-            </Field>
-            <Field label="Vuelta">
-              <input type="date" value={form.end ?? ''} min={form.start} onChange={(e) => up({ end: e.target.value || undefined })} />
-            </Field>
+            <div className="cols">
+              <Field label="Sales de">
+                <AirportInput code={origin} onChange={(a) => up({ origin: a?.code })} />
+              </Field>
+              <Field label="Llegas a">
+                <AirportInput code={form.dest} onChange={(a) => up({ dest: a?.code })} />
+              </Field>
+              <Field label="Ida">
+                <input type="date" value={form.start ?? ''} onChange={(e) => up({ start: e.target.value || undefined, end: form.end && e.target.value > form.end ? undefined : form.end })} />
+              </Field>
+              <Field label="Vuelta">
+                <input type="date" value={form.end ?? ''} min={form.start} onChange={(e) => up({ end: e.target.value || undefined })} />
+              </Field>
+            </div>
+            <Stepper label="Viajeros" value={form.adults} onChange={(adults) => up({ adults })} />
+            {!trip && 'geolocation' in navigator && (
+              <button type="button" className="btn quiet" style={{ justifySelf: 'start' }} onClick={near}>
+                <LocateFixed size={17} /> Ver qué hay cerca de mí
+              </button>
+            )}
           </div>
-          <Field label="Viajeros">
-            <NumberInput value={form.adults} onChange={(n) => up({ adults: Math.max(1, Math.round(n ?? 1)) })} />
-          </Field>
-          {!trip && 'geolocation' in navigator && (
-            <button type="button" className="btn quiet" style={{ justifySelf: 'start' }} onClick={near}>
-              <LocateFixed size={17} /> Ver qué hay cerca de mí
-            </button>
-          )}
-        </div>
-      )}
+        </Slide>
+      </div>
 
-      <div className="chips" role="tablist" aria-label="Qué buscar" style={{ marginTop: 18 }}>
-        {VIEWS.map(([v, label]) => (
+      <div className="chips" role="tablist" aria-label="Qué buscar" ref={chips}>
+        {VIEWS.map(([v, label, Icon]) => (
           <button key={v} type="button" role="tab" className="chip" aria-selected={v === view} onClick={() => setView(v)}>
-            {label}
+            <Icon size={16} aria-hidden /> {label}
           </button>
         ))}
       </div>
@@ -226,38 +240,50 @@ export function Explore({ query }: { query: URLSearchParams }) {
           <p>Preparo las búsquedas en cada web con tus fechas y tu presupuesto ya puestos.</p>
         </Empty>
       ) : (
-        <>
+        <div key={view} className="tab-in" data-dir={side}>
           {view !== 'util' && view !== 'transporte' && view !== 'tierra' && view !== 'aire' && (
-            <div className="levels" role="radiogroup" aria-label="Presupuesto" style={{ marginTop: 16 }}>
-              {LEVELS.map((l) => (
-                <button key={l} type="button" role="radio" aria-checked={l === form.level} onClick={() => up({ level: l, night: nightFor(l, trip) })}>
-                  {LEVEL_LABEL[l]}
-                </button>
-              ))}
+            <div className="bar-row left">
+              <MenuButton
+                label={`Presupuesto: ${LEVEL_LABEL[form.level]}`}
+                title="Presupuesto"
+                className="pill"
+                items={LEVELS.map((l): Entry => ({ label: LEVEL_LABEL[l], hint: levelText(l), on: l === form.level, run: () => up({ level: l, night: nightFor(l, trip) }) }))}
+              >
+                <span className="pill-text">{LEVEL_LABEL[form.level]}</span>
+                <ChevronDown size={16} aria-hidden />
+              </MenuButton>
+              {view === 'alojamiento' && (
+                <MenuButton
+                  label={`Precio máximo por noche: ${form.night ? money(form.night, currency, 0) : 'sin límite'}`}
+                  title="Máximo por noche"
+                  className="pill"
+                  items={[
+                    { label: 'Sin límite', on: !form.night, run: () => up({ night: undefined }) },
+                    ...[...new Set([30, 50, 75, 100, 150, 200, ...(form.night ? [form.night] : [])])].sort((a, b) => a - b).map((n): Entry => ({ label: money(n, currency, 0), on: n === form.night, run: () => up({ night: n }) })),
+                    '-',
+                    { label: 'Otra cantidad…', run: () => setTyping(true) },
+                  ]}
+                >
+                  <span className="pill-text">{form.night ? `Hasta ${money(form.night, currency, 0)} la noche` : 'Cualquier precio'}</span>
+                  <ChevronDown size={16} aria-hidden />
+                </MenuButton>
+              )}
             </div>
           )}
-          {view === 'alojamiento' && (
-            <div style={{ marginTop: 14 }}>
-              <Field label={`Precio máximo por noche (${currency})`} hint={trip && nightlyCap(trip) ? `Tu reparto da para ${money(nightlyCap(trip)!, currency, 0)} por noche.` : undefined}>
-                <NumberInput value={form.night} placeholder="Sin límite" onChange={(night) => up({ night })} />
-              </Field>
-            </div>
-          )}
-          <button type="button" className="hint" style={{ margin: '16px 0', background: 'var(--accent-soft)' }} onClick={ask}>
-            <Sparkles size={19} style={{ color: 'var(--accent)' }} />
+          <button type="button" className="hint ask-ai" onClick={ask}>
+            <Sparkles size={19} />
             <span>
               <b>Que lo busque un asistente</b>
-              <br />
-              <span className="muted small">Con tus fechas, tu nivel y tu presupuesto</span>
+              <small>Con tus fechas, tu nivel y tu presupuesto</small>
             </span>
-            <ArrowUpRight size={18} />
+            <ChevronRight size={18} />
           </button>
           {view === 'vuelos' && found.length === 0 && <p className="muted">Pon el aeropuerto de salida para preparar la búsqueda.</p>}
           {view === 'vuelos' && found.length === 1 && <p className="muted small" style={{ marginBottom: 10 }}>Con fechas y los dos aeropuertos aparecen también Skyscanner y Kayak.</p>}
           <LinkRows links={found} />
           {trip && (
-            <button type="button" className="new" style={{ marginTop: 8 }} onClick={() => setSaving(true)}>
-              <Plus size={18} /> Guardar en {trip.title} lo que has encontrado
+            <button type="button" className="new" onClick={() => setSaving(true)}>
+              <Plus size={18} /> Guardar en el viaje lo encontrado
             </button>
           )}
           {view === 'planes' && form.lat !== undefined && form.lon !== undefined && (
@@ -268,9 +294,26 @@ export function Explore({ query }: { query: URLSearchParams }) {
               <Sights lat={form.lat} lon={form.lon} trip={trip} />
             </section>
           )}
-        </>
+        </div>
       )}
-      {saving && trip && <ItemSheet trip={trip} preset={{ kind: SAVE[view], date: view === 'vuelos' || view === 'alojamiento' ? trip.start : undefined, endDate: view === 'alojamiento' ? trip.end : undefined }} onClose={() => setSaving(false)} />}
+      <Presence>
+        {typing && (
+          <Sheet
+            title="Máximo por noche"
+            onClose={() => setTyping(false)}
+            footer={
+              <button type="button" className="btn primary" onClick={() => setTyping(false)}>
+                Listo
+              </button>
+            }
+          >
+            <Field label={`Precio máximo por noche (${currency})`} hint={trip && nightlyCap(trip) ? `Tu reparto da para ${money(nightlyCap(trip)!, currency, 0)} por noche.` : undefined}>
+              <NumberInput value={form.night} placeholder="Sin límite" autoFocus onChange={(night) => up({ night })} />
+            </Field>
+          </Sheet>
+        )}
+      </Presence>
+      <Presence>{saving && trip && <ItemSheet trip={trip} preset={{ kind: SAVE[view], date: view === 'vuelos' || view === 'alojamiento' ? trip.start : undefined, endDate: view === 'alojamiento' ? trip.end : undefined }} onClose={() => setSaving(false)} />}</Presence>
     </main>
   );
 }

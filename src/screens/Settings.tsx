@@ -1,5 +1,5 @@
-import { Download, ExternalLink, RefreshCw, Upload } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { ChevronRight, CirclePlay, Database, Download, ExternalLink, FolderArchive, Info, Plane, RefreshCw, ShieldCheck, Sparkles, SunMoon, SwatchBook, Upload, Wand2, type LucideIcon } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { testKey } from '../lib/agents';
 import { MODELS } from '../lib/models';
 import { currencies, currencyName } from '../lib/api';
@@ -9,7 +9,7 @@ import { all, saveSettings, useSettings } from '../lib/db';
 import { addDemo } from '../lib/demo';
 import { bytes, shareFile } from '../lib/media';
 import type { Settings as SettingsData, Style, Theme } from '../lib/types';
-import { AirportInput, CityInput, Confirm, Field, go, Seg, Sheet, toast } from '../ui/base';
+import { AirportInput, CityInput, Confirm, Field, go, Oops, Page, Presence, Seg, Sheet, toast } from '../ui/base';
 import { testYoutube } from '../lib/videos';
 import { canInstall, install, isInstalled } from '../ui/install';
 import { applyUpdate, BUILT, checkUpdate, useUpdate } from '../ui/update';
@@ -87,129 +87,182 @@ export function StylePicker({ value, onChange }: { value: Style; onChange: (s: S
   );
 }
 
-export function SettingsScreen({ query }: { query: URLSearchParams }) {
+const PAGES = { aspecto: 'Aspecto', ia: 'Asistentes de IA', youtube: 'Vídeos de YouTube', viajes: 'Para tus viajes', datos: 'Tus datos', version: 'Versión de la app', creditos: 'Créditos' } as const;
+type SubPage = keyof typeof PAGES;
+const isPage = (p?: string | null): p is SubPage => !!p && Object.hasOwn(PAGES, p);
+
+export function SettingsScreen({ page, query }: { page?: string; query: URLSearchParams }) {
   const s = useSettings();
-  const ai = useRef<HTMLElement>(null);
-  const tube = useRef<HTMLElement>(null);
-  const ready = !!s;
+  // Direcciones de antes, que llevaban a un trozo de la página.
+  const old = query.get('ver');
   useEffect(() => {
-    if (ready && query.get('ver') === 'ia') ai.current?.scrollIntoView();
-    if (ready && query.get('ver') === 'youtube') tube.current?.scrollIntoView();
-  }, [ready, query]);
+    if (isPage(old)) go(`/ajustes/${old}`, true);
+  }, [old]);
   if (!s) return null;
+  if (!isPage(page)) return <Menu s={s} />;
+  return (
+    <Page title={PAGES[page]} up="/ajustes">
+      {page === 'aspecto' && <Look s={s} />}
+      {page === 'ia' && <Ai s={s} />}
+      {page === 'youtube' && <YoutubeForm saved={s.youtubeKey} />}
+      {page === 'viajes' && <Mine s={s} />}
+      {page === 'datos' && <Data />}
+      {page === 'version' && <Version />}
+      {page === 'creditos' && <Credits />}
+    </Page>
+  );
+}
+
+const Line = ({ to, icon: I, children, now, fresh }: { to: SubPage; icon: LucideIcon; children?: ReactNode; /** Cómo está ahora. */ now?: string; fresh?: boolean }) => (
+  <a className="row" href={`#/ajustes/${to}`}>
+    <span className="tile">
+      <I size={18} aria-hidden />
+    </span>
+    <span className="what">
+      <b>{children ?? PAGES[to]}</b>
+    </span>
+    {now && <span className={fresh ? 'tag accent' : 'now'}>{now}</span>}
+    <ChevronRight size={18} />
+  </a>
+);
+
+function Menu({ s }: { s: SettingsData }) {
+  const fresh = useUpdate();
   return (
     <main className="screen">
       <header className="screen-head">
         <SecretTitle text={s.secret} />
       </header>
       {!isInstalled() && <InstallCard />}
-      <section>
-        <div className="section-head">
-          <h2>Aspecto</h2>
-        </div>
-        <StylePicker value={s.style} onChange={(style) => void saveSettings({ style })} />
-        {s.style !== 'salidas' && (
-          <div style={{ marginTop: 16 }}>
-            <Seg<Theme>
-              label="Tema"
-              value={s.theme}
-              options={[{ id: 'auto', label: 'Automático' }, { id: 'light', label: 'Claro' }, { id: 'dark', label: 'Oscuro' }]}
-              onChange={(theme) => void saveSettings({ theme })}
-            />
-          </div>
-        )}
-      </section>
-
-      <section className="section" ref={ai} style={{ scrollMarginTop: 20 }}>
-        <div className="section-head">
-          <h2>Asistentes de IA</h2>
-        </div>
-        <KeyForm saved={s.apiKey} />
-        <div style={{ marginTop: 16 }}>
-          <Field
-            label="Modelo"
-            hint={
-              s.engine === 'auto'
-                ? 'En cada pregunta usa lo más barato que la resuelva bien: Haiku para casi todo y Sonnet para itinerarios, visados y lo que pide más cuidado.'
-                : 'Todas las preguntas irán a este modelo.'
-            }
-          >
-            <select value={s.engine} onChange={(e) => void saveSettings({ engine: e.target.value })}>
-              <option value="auto" label="Automático · Gasta lo mínimo" />
-              {MODELS.map((m) => (
-                <option key={m.id} value={m.id} label={`${m.name} · ${m.hint}`} />
-              ))}
-            </select>
-          </Field>
-        </div>
-      </section>
-
-      <section className="section">
-        <div className="section-head">
-          <h2>Para tus viajes</h2>
-        </div>
-        <div className="form">
-          <Field label="Tu aeropuerto">
-            <AirportInput code={s.origin} onChange={(a) => void saveSettings({ origin: a?.code })} />
-          </Field>
-          <Field label="Tu ciudad, para tren, bus y coche" hint="Si la dejas vacía uso la de tu aeropuerto.">
-            <BaseCity base={s.base} />
-          </Field>
-          <Field label="Tu moneda">
-            <select value={s.currency} onChange={(e) => void saveSettings({ currency: e.target.value })}>
-              {currencies().map((c) => (
-                <option key={c} value={c} label={`${c} · ${currencyName(c)}`} />
-              ))}
-            </select>
-          </Field>
-        </div>
-      </section>
-
-      <section className="section" ref={tube} style={{ scrollMarginTop: 20 }}>
-        <div className="section-head">
-          <h2>Vídeos de YouTube</h2>
-        </div>
-        <YoutubeForm saved={s.youtubeKey} />
-      </section>
-
-      <Data />
-
-      <Version />
-
-      <section className="section">
-        <div className="section-head">
-          <h2>Créditos</h2>
-        </div>
-        <p className="muted small">
-          Precios de vuelos de Kiwi.com y lastminute.com y de alojamiento de trivago y lastminute.com. Actividades de GuruWalk. Vídeos de YouTube. Horarios de tren y autobús de{' '}
-          <a className="link" href="https://transitous.org/sources/" target="_blank" rel="noopener noreferrer">
-            Transitous
-          </a>
-          . Mapas, carreteras y rutas de{' '}
-          <a className="link" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">
-            OpenStreetMap
-          </a>{' '}
-          (
-          <a className="link" href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener noreferrer">
-            corregir el mapa
-          </a>
-          ), con servidores de FOSSGIS y Private.coffee. Tiempo de Open-Meteo (CC BY 4.0). Textos y fotos de Wikipedia y Wikivoyage (CC BY-SA). Cambio de moneda de{' '}
-          <a className="link" href="https://www.exchangerate-api.com" target="_blank" rel="noopener noreferrer">
-            Exchange Rate API
-          </a>{' '}
-          y Frankfurter. Aeropuertos de OurAirports.
-        </p>
-        <p className="muted small" style={{ marginTop: 8 }}>
-          App libre y sin ánimo de lucro.{' '}
-          <a className="link" href="https://github.com/diggerunai-bit/Portfolio-Diego" target="_blank" rel="noopener noreferrer">
-            Código y contacto
-          </a>
-        </p>
-        <button type="button" className="btn sm" style={{ marginTop: 14 }} onClick={() => void addDemo().then((id) => go(`/viaje/${id}`))}>
-          Añadir el viaje de ejemplo
+      <div className="rows cards">
+        <Line to="aspecto" icon={SwatchBook} now={PREVIEW[s.style].name} />
+        <Line to="viajes" icon={Plane} now={[s.origin, s.currency].filter(Boolean).join(' · ')} />
+      </div>
+      <h2 className="list-title">Conexiones</h2>
+      <div className="rows cards">
+        <Line to="ia" icon={Sparkles} now={s.apiKey ? 'Conectados' : 'Sin clave'} />
+        <Line to="youtube" icon={CirclePlay} now={s.youtubeKey ? 'Conectado' : 'Sin clave'} />
+      </div>
+      <h2 className="list-title">Bitácora</h2>
+      <div className="rows cards">
+        <Line to="datos" icon={Database}>
+          Tus datos y copias
+        </Line>
+        <Line to="version" icon={RefreshCw} now={fresh ? 'Hay una nueva' : undefined} fresh={fresh} />
+        <Line to="creditos" icon={Info} />
+        <button type="button" className="row" onClick={() => void addDemo().then((id) => go(`/viaje/${id}`))}>
+          <span className="tile">
+            <Wand2 size={18} aria-hidden />
+          </span>
+          <span className="what">
+            <b>Añadir el viaje de ejemplo</b>
+          </span>
         </button>
-      </section>
+      </div>
     </main>
+  );
+}
+
+function Look({ s }: { s: SettingsData }) {
+  return (
+    <>
+      <StylePicker value={s.style} onChange={(style) => void saveSettings({ style })} />
+      <h2 className="list-title">
+        <SunMoon size={15} aria-hidden /> Tema
+      </h2>
+      {s.style === 'salidas' ? (
+        <p className="muted">Salidas es siempre oscuro, como el panel del aeropuerto.</p>
+      ) : (
+        <Seg<Theme>
+          label="Tema"
+          value={s.theme}
+          options={[{ id: 'auto', label: 'Automático' }, { id: 'light', label: 'Claro' }, { id: 'dark', label: 'Oscuro' }]}
+          onChange={(theme) => void saveSettings({ theme })}
+        />
+      )}
+    </>
+  );
+}
+
+function Ai({ s }: { s: SettingsData }) {
+  return (
+    <>
+      <KeyForm saved={s.apiKey} />
+      <div style={{ marginTop: 20 }}>
+        <Field
+          label="Modelo"
+          hint={
+            s.engine === 'auto'
+              ? 'En cada pregunta usa lo más barato que la resuelva bien: Haiku para casi todo y Sonnet para itinerarios, visados y lo que pide más cuidado.'
+              : 'Todas las preguntas irán a este modelo.'
+          }
+        >
+          <select value={s.engine} onChange={(e) => void saveSettings({ engine: e.target.value })}>
+            <option value="auto" label="Automático · Gasta lo mínimo" />
+            {MODELS.map((m) => (
+              <option key={m.id} value={m.id} label={`${m.name} · ${m.hint}`} />
+            ))}
+          </select>
+        </Field>
+      </div>
+    </>
+  );
+}
+
+function Mine({ s }: { s: SettingsData }) {
+  return (
+    <>
+      <p className="muted" style={{ marginBottom: 18 }}>
+        Con esto, los viajes nuevos y las búsquedas ya salen rellenos.
+      </p>
+      <div className="form">
+        <Field label="Tu aeropuerto">
+          <AirportInput code={s.origin} onChange={(a) => void saveSettings({ origin: a?.code })} />
+        </Field>
+        <Field label="Tu ciudad, para tren, bus y coche" hint="Si la dejas vacía uso la de tu aeropuerto.">
+          <BaseCity base={s.base} />
+        </Field>
+        <Field label="Tu moneda">
+          <select value={s.currency} onChange={(e) => void saveSettings({ currency: e.target.value })}>
+            {currencies().map((c) => (
+              <option key={c} value={c} label={`${c} · ${currencyName(c)}`} />
+            ))}
+          </select>
+        </Field>
+      </div>
+    </>
+  );
+}
+
+function Credits() {
+  return (
+    <>
+      <p className="muted">
+        Precios de vuelos de Kiwi.com y lastminute.com y de alojamiento de trivago y lastminute.com. Actividades de GuruWalk. Vídeos de YouTube. Horarios de tren y autobús de{' '}
+        <a className="link" href="https://transitous.org/sources/" target="_blank" rel="noopener noreferrer">
+          Transitous
+        </a>
+        . Mapas, carreteras y rutas de{' '}
+        <a className="link" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">
+          OpenStreetMap
+        </a>{' '}
+        (
+        <a className="link" href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener noreferrer">
+          corregir el mapa
+        </a>
+        ), con servidores de FOSSGIS y Private.coffee. Tiempo de Open-Meteo (CC BY 4.0). Textos y fotos de Wikipedia y Wikivoyage (CC BY-SA). Cambio de moneda de{' '}
+        <a className="link" href="https://www.exchangerate-api.com" target="_blank" rel="noopener noreferrer">
+          Exchange Rate API
+        </a>{' '}
+        y Frankfurter. Aeropuertos de OurAirports.
+      </p>
+      <p className="muted" style={{ marginTop: 14 }}>
+        App libre y sin ánimo de lucro.{' '}
+        <a className="link" href="https://github.com/diggerunai-bit/Portfolio-Diego" target="_blank" rel="noopener noreferrer">
+          Código y contacto
+        </a>
+      </p>
+    </>
   );
 }
 
@@ -235,7 +288,7 @@ function SecretTitle({ text }: { text?: string }) {
       <h1 onClick={tap} style={{ userSelect: 'none', WebkitUserSelect: 'none', touchAction: 'manipulation' }}>
         Ajustes
       </h1>
-      {mode && (
+      <Presence>{mode && (
         <Sheet
           title="Secreto"
           onClose={() => setMode(undefined)}
@@ -259,7 +312,7 @@ function SecretTitle({ text }: { text?: string }) {
             </Field>
           )}
         </Sheet>
-      )}
+      )}</Presence>
     </>
   );
 }
@@ -369,14 +422,9 @@ function KeyForm({ saved }: { saved?: string }) {
             setState({});
             set(e.target.value);
           }}
-          style={{ background: 'var(--bg)' }}
         />
       </Field>
-      {state.error && (
-        <p className="failed" role="alert">
-          {state.error}
-        </p>
-      )}
+      <Oops text={state.error} />
       <button type="submit" className="btn primary" disabled={state.busy || !key.trim()}>
         {state.busy ? 'Comprobando…' : 'Conectar'}
       </button>
@@ -459,14 +507,9 @@ function YoutubeForm({ saved }: { saved?: string }) {
             setState({});
             set(e.target.value);
           }}
-          style={{ background: 'var(--bg)' }}
         />
       </Field>
-      {state.error && (
-        <p className="failed" role="alert">
-          {state.error}
-        </p>
-      )}
+      <Oops text={state.error} />
       <button type="submit" className="btn primary" disabled={state.busy || !key.trim()}>
         {state.busy ? 'Comprobando…' : 'Conectar YouTube'}
       </button>
@@ -505,22 +548,24 @@ function Data() {
       setReady(blob);
       if (lost) toast(lost === 1 ? 'Un archivo no se ha podido leer y no va en la copia' : `${lost} archivos no se han podido leer y no van en la copia`);
     });
+  const used = info && info.quota > 0 ? Math.min(1, info.usage / info.quota) : 0;
   return (
-    <section className="section">
-      <div className="section-head">
-        <h2>Tus datos</h2>
-      </div>
-      <p className="muted" style={{ fontSize: 15 }}>
-        Todo se guarda en este móvil, sin cuenta ni nube. Si pierdes el móvil o desinstalas la app, se pierde: haz una copia de vez en cuando.
-      </p>
+    <>
+      <p className="muted">Todo se guarda en este móvil, sin cuenta ni nube. Si pierdes el móvil o desinstalas la app, se pierde: haz una copia de vez en cuando.</p>
       {info && info.usage > 0 && (
-        <p className="muted small" style={{ marginTop: 8 }}>
-          Ocupa {bytes(info.usage)}
-          {info.quota > 0 && ` de ${bytes(info.quota)} disponibles`}.{' '}
+        <div className="card" style={{ marginTop: 18 }}>
+          <p>
+            Ocupa <b className="num">{bytes(info.usage)}</b>
+            {info.quota > 0 && ` de ${bytes(info.quota)} disponibles`}
+          </p>
+          <div className="bar">
+            <i style={{ width: `${Math.max(1.5, used * 100)}%` }} />
+          </div>
           {!info.safe && (
             <button
               type="button"
-              className="link"
+              className="btn sm"
+              style={{ justifySelf: 'start' }}
               onClick={() =>
                 void navigator.storage?.persist?.().then((ok) => {
                   toast(ok ? 'El sistema ya no borrará tus datos' : 'Instala la app para poder protegerlos');
@@ -528,20 +573,21 @@ function Data() {
                 })
               }
             >
-              Proteger del borrado automático
+              <ShieldCheck size={16} /> Proteger del borrado automático
             </button>
           )}
-        </p>
+        </div>
       )}
+      <h2 className="list-title">Copia de seguridad</h2>
       {busy ? (
-        <div style={{ display: 'grid', gap: 8, marginTop: 14 }}>
+        <div style={{ display: 'grid', gap: 8 }} role="status">
           <span className="small muted">{busy.what}…</span>
           <div className="bar">
             <i style={{ width: `${busy.p * 100}%` }} />
           </div>
         </div>
       ) : ready ? (
-        <div className="row-btns" style={{ marginTop: 14 }}>
+        <div className="row-btns">
           {/* El menú de compartir exige un toque reciente, por eso va en un segundo paso. */}
           <button type="button" className="btn primary" onClick={() => void shareFile(ready, `bitacora-${today()}.zip`).then(() => setReady(undefined))}>
             <Download size={17} /> Guardar copia ({bytes(ready.size)})
@@ -551,15 +597,33 @@ function Data() {
           </button>
         </div>
       ) : (
-        <div className="row-btns" style={{ marginTop: 14 }}>
-          <button type="button" className="btn" onClick={() => void make(true)}>
-            <Download size={17} /> Copia completa
+        <div className="rows cards">
+          <button type="button" className="row" onClick={() => void make(true)}>
+            <span className="tile">
+              <FolderArchive size={18} aria-hidden />
+            </span>
+            <span className="what">
+              <b>Copia completa</b>
+              <small>Viajes, fotos, vídeos y documentos</small>
+            </span>
           </button>
-          <button type="button" className="btn" onClick={() => void make(false)}>
-            Copia sin vídeos
+          <button type="button" className="row" onClick={() => void make(false)}>
+            <span className="tile">
+              <Download size={18} aria-hidden />
+            </span>
+            <span className="what">
+              <b>Copia sin vídeos</b>
+              <small>Ocupa mucho menos</small>
+            </span>
           </button>
-          <label className="btn" style={{ cursor: 'pointer' }}>
-            <Upload size={17} /> Restaurar
+          <label className="row">
+            <span className="tile">
+              <Upload size={18} aria-hidden />
+            </span>
+            <span className="what">
+              <b>Restaurar</b>
+              <small>Desde un archivo .zip de Bitácora</small>
+            </span>
             <input
               type="file"
               accept=".zip,application/zip"
@@ -573,16 +637,18 @@ function Data() {
           </label>
         </div>
       )}
-      {ask && (
-        <Confirm
-          title="¿Restaurar esta copia?"
-          text="Los viajes que también estén en la copia volverán a como estaban entonces. Los demás no cambian."
-          action="Restaurar"
-          onClose={() => setAsk(undefined)}
-          onYes={() => void restore(ask)}
-        />
-      )}
-    </section>
+      <Presence>
+        {ask && (
+          <Confirm
+            title="¿Restaurar esta copia?"
+            text="Los viajes que también estén en la copia volverán a como estaban entonces. Los demás no cambian."
+            action="Restaurar"
+            onClose={() => setAsk(undefined)}
+            onYes={() => void restore(ask)}
+          />
+        )}
+      </Presence>
+    </>
   );
 }
 
@@ -590,28 +656,33 @@ function Data() {
 function Version() {
   const [said, setSaid] = useState<Awaited<ReturnType<typeof checkUpdate>> | 'mirando'>();
   const fresh = useUpdate();
+  const there = fresh || said === 'nueva';
   return (
-    <section className="section">
-      <div className="section-head">
-        <h2>Versión de la app</h2>
-      </div>
+    <div className="card">
       <p>
-        Tienes la del {BUILT.toLocaleString('es-ES', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}.
-        {!fresh && said === 'igual' && ' Es la última.'}
-        {!fresh && said === 'fallo' && ' No he podido comprobar si hay otra. Mira si tienes conexión.'}
+        Tienes la del <b>{BUILT.toLocaleString('es-ES', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}</b>.
       </p>
-      <div className="row-btns" style={{ marginTop: 14 }}>
-        {fresh || said === 'nueva' ? (
+      <p role="status" className={there ? undefined : 'muted'}>
+        {there
+          ? 'Hay una versión nueva, ya descargada.'
+          : said === 'igual'
+            ? 'Es la última.'
+            : said === 'fallo'
+              ? 'No he podido comprobar si hay otra. Mira si tienes conexión.'
+              : 'La app se actualiza sola al abrirla. Aquí puedes comprobarlo sin esperar.'}
+      </p>
+      <div className="row-btns">
+        {there ? (
           <button type="button" className="btn primary" onClick={applyUpdate}>
             Actualizar ahora
           </button>
         ) : (
           <button type="button" className="btn" disabled={said === 'mirando'} onClick={() => (setSaid('mirando'), void checkUpdate().then(setSaid))}>
-            <RefreshCw size={17} /> {said === 'mirando' ? 'Buscando…' : 'Buscar versión nueva'}
+            <RefreshCw size={17} className={said === 'mirando' ? 'spin' : undefined} /> {said === 'mirando' ? 'Buscando…' : 'Buscar versión nueva'}
           </button>
         )}
       </div>
-    </section>
+    </div>
   );
 }
 

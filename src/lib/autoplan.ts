@@ -1,4 +1,4 @@
-import { airport, distanceKm, fold, nearestAirport } from './airports';
+import { airport, cityName, distanceKm, fold, nearestAirport } from './airports';
 import { NetError, rate, searchCities, searchPlaces, sights, weather } from './api';
 import { money, nightGaps, nights, normalizeShares, sharesOf, thrifty } from './budget';
 import { addDays, dayShort, daysBetween, eachDay, today } from './dates';
@@ -526,7 +526,7 @@ export async function startPoint(trip: Trip): Promise<{ name: string; lat: numbe
   const s = await getSettings();
   if (s.base && (!trip.origin || trip.origin === s.origin)) return s.base;
   const a = await airport(trip.origin);
-  return a && { name: a.city, lat: a.lat, lon: a.lon };
+  return a && { name: cityName(a), lat: a.lat, lon: a.lon };
 }
 
 export interface Arrival {

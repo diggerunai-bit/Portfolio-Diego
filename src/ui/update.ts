@@ -52,6 +52,8 @@ export function watchUpdates() {
     else if (had) set(true);
     had = true;
   });
+  // Falta un trozo de esta versión: ya hay otra publicada.
+  addEventListener('vite:preloadError', () => sw.controller && set(true));
   const look = () => {
     if (document.visibilityState === 'visible' && Date.now() - last > EVERY) void checkUpdate();
   };

@@ -1,10 +1,10 @@
-import { File as FileIcon, FilePlus, FileText, Image as ImageIcon, Plus, X } from 'lucide-react';
-import { useState } from 'react';
+import { Check as CheckMark, CheckCheck, ChevronRight, CopyPlus, File as FileIcon, FilePlus, FileText, Image as ImageIcon, MoreHorizontal, Pencil, Plus, RotateCcw, Share2, Trash2, X } from 'lucide-react';
+import { useRef, useState } from 'react';
 import { del, get, ofTrip, put, putAll, uid, useLive } from '../lib/db';
 import { bytes, ownCopy, shareFile, useStoredUrl } from '../lib/media';
 import { packingTemplates } from '../lib/packing';
 import type { Check, Doc, Note, Trip } from '../lib/types';
-import { Empty, Field, Md, Sheet, Tick, toast } from '../ui/base';
+import { Empty, Field, Md, MenuButton, Presence, Sheet, toast, type Entry } from '../ui/base';
 
 /* ---------- Maleta ---------- */
 
@@ -12,6 +12,7 @@ export function PackingTab({ trip }: { trip: Trip }) {
   const checks = useLive(() => ofTrip('checks', trip.id), ['checks'], [trip.id]);
   const [text, setText] = useState('');
   const [group, setGroup] = useState('');
+  const field = useRef<HTMLInputElement>(null);
   if (!checks) return null;
   const list = [...checks].sort((a, b) => a.createdAt - b.createdAt);
   const groups = [...new Set(list.map((c) => c.group))];
@@ -24,16 +25,39 @@ export function PackingTab({ trip }: { trip: Trip }) {
     setText('');
     await put('checks', { id: uid(), tripId: trip.id, text: t, group: target, done: false, createdAt: Date.now() });
   };
+  const addTo = (g: string) => {
+    setGroup(g);
+    field.current?.focus();
+  };
+  const back = (rows: Check[]) => ({ label: 'Deshacer', run: () => void putAll('checks', rows) });
+  const mark = (rows: Check[], on: boolean) => void putAll('checks', rows.map((c) => ({ ...c, done: on }))).then(() => toast(on ? 'Todo marcado' : 'Todo desmarcado', back(rows)));
+  const drop = (rows: Check[], text: string) => void del('checks', ...rows.map((c) => c.id)).then(() => toast(text, back(rows)));
+  const lists = templates.map((t): Entry => ({
+    label: t.group, hint: `${t.items.length} cosas`, icon: Plus, run: () =>
+      void putAll('checks', t.items.map((x, n) => ({ id: uid(), tripId: trip.id, text: x, group: t.group, done: false, createdAt: Date.now() + n }))),
+  }));
   return (
     <>
       {list.length > 0 && (
-        <div style={{ display: 'grid', gap: 8, marginBottom: 18 }}>
-          <span className="small muted">
-            {done === list.length ? 'Todo listo' : `${done} de ${list.length} en la maleta`}
-          </span>
-          <div className="bar">
-            <i style={{ width: `${(done / list.length) * 100}%` }} />
+        <div className="bar-row">
+          <div className="pack-top">
+            <span className="small muted">{done === list.length ? 'Todo listo' : `${done} de ${list.length} en la maleta`}</span>
+            <div className="bar">
+              <i style={{ width: `${(done / list.length) * 100}%` }} />
+            </div>
           </div>
+          <MenuButton
+            label="Opciones de la maleta"
+            items={[
+              lists.length > 0 && { label: 'Añadir otra lista', icon: Plus, items: lists },
+              done < list.length && { label: 'Marcar todo', icon: CheckCheck, run: () => mark(list, true) },
+              done > 0 && { label: 'Desmarcar todo', icon: RotateCcw, run: () => mark(list, false) },
+              '-',
+              { label: 'Vaciar la maleta', icon: Trash2, bad: true, run: () => drop(list, 'Maleta vacía') },
+            ]}
+          >
+            <MoreHorizontal size={19} />
+          </MenuButton>
         </div>
       )}
       <form
@@ -43,55 +67,69 @@ export function PackingTab({ trip }: { trip: Trip }) {
           void add();
         }}
       >
-        <input aria-label="Nueva cosa para la maleta" value={text} placeholder={`Añadir a ${target}`} enterKeyHint="done" onChange={(e) => setText(e.target.value)} />
-        <button type="submit" className="btn" aria-label="Añadir">
+        <input ref={field} aria-label="Nueva cosa para la maleta" value={text} placeholder={`Añadir a ${target}`} enterKeyHint="done" onChange={(e) => setText(e.target.value)} />
+        <button type="submit" className="btn square" aria-label="Añadir" disabled={!text.trim()}>
           <Plus size={19} />
         </button>
       </form>
-      {templates.length > 0 && (
-        <div style={{ marginTop: 16 }}>
-          <p className="small muted" style={{ marginBottom: 8 }}>
-            {list.length ? 'Añadir otra lista' : 'Empieza con una lista ya hecha y quita lo que sobre'}
+      {list.length === 0 && templates.length > 0 && (
+        <div style={{ marginTop: 18 }}>
+          <p className="small muted" style={{ marginBottom: 10 }}>
+            Empieza con una lista ya hecha y quita lo que sobre
           </p>
           <div className="chips wrap">
-            {templates.map((t) => (
-              <button
-                key={t.group}
-                type="button"
-                className="chip"
-                onClick={() =>
-                  void putAll('checks', t.items.map((x, n) => ({ id: uid(), tripId: trip.id, text: x, group: t.group, done: false, createdAt: Date.now() + n })))
-                }
-              >
-                <Plus size={15} /> {t.group}
+            {lists.map((t) => (
+              <button key={(t as { label: string }).label} type="button" className="chip" onClick={(t as { run: () => void }).run}>
+                <Plus size={15} /> {(t as { label: string }).label}
               </button>
             ))}
           </div>
         </div>
       )}
-      {groups.map((g) => (
-        <section key={g} className="section">
-          <div className="section-head" style={{ marginBottom: 0 }}>
-            <h2>{g}</h2>
-            <button type="button" className="icon-btn" aria-label={`Añadir a ${g}`} onClick={() => { setGroup(g); document.querySelector<HTMLInputElement>('.tab-body form input')?.focus(); }}>
-              <Plus size={18} />
-            </button>
-          </div>
-          {list
-            .filter((c) => c.group === g)
-            .map((c) => (
-              <CheckRow key={c.id} c={c} />
-            ))}
-        </section>
-      ))}
+      {groups.map((g) => {
+        const rows = list.filter((c) => c.group === g);
+        const left = rows.filter((c) => !c.done).length;
+        return (
+          <section key={g} className="group">
+            <div className="section-head">
+              <h2>
+                {g} <small>{left ? `${rows.length - left} de ${rows.length}` : 'Listo'}</small>
+              </h2>
+              <MenuButton
+                label={`Opciones de ${g}`}
+                title={g}
+                items={[
+                  { label: `Añadir a ${g}`, icon: Plus, run: () => addTo(g) },
+                  left > 0 && { label: 'Marcar todo', icon: CheckCheck, run: () => mark(rows, true) },
+                  left < rows.length && { label: 'Desmarcar todo', icon: RotateCcw, run: () => mark(rows, false) },
+                  '-',
+                  { label: 'Quitar esta lista', icon: Trash2, bad: true, run: () => drop(rows, `${g}: lista quitada`) },
+                ]}
+              >
+                <MoreHorizontal size={19} />
+              </MenuButton>
+            </div>
+            <div className="rows cards">
+              {rows.map((c) => (
+                <CheckRow key={c.id} c={c} />
+              ))}
+            </div>
+          </section>
+        );
+      })}
     </>
   );
 }
+/** Se marca tocando en cualquier parte de la fila. */
 function CheckRow({ c }: { c: Check }) {
   return (
     <div className={`check${c.done ? ' done' : ''}`}>
-      <Tick on={c.done} label={c.text} onChange={() => void put('checks', { ...c, done: !c.done })} />
-      <span>{c.text}</span>
+      <button type="button" className="check-main" role="checkbox" aria-checked={c.done} onClick={() => void put('checks', { ...c, done: !c.done })}>
+        <i aria-hidden>
+          <CheckMark size={14} strokeWidth={3} />
+        </i>
+        <span>{c.text}</span>
+      </button>
       <button type="button" className="icon-btn" aria-label={`Quitar ${c.text}`} onClick={() => { void del('checks', c.id); toast('Quitado', { label: 'Deshacer', run: () => void put('checks', c) }); }}>
         <X size={16} />
       </button>
@@ -111,6 +149,11 @@ export function NotesTab({ trip }: { trip: Trip }) {
       {list.length === 0 && (
         <Empty emoji="📝" title="Sin notas">
           <p>Apunta recomendaciones, teléfonos, frases útiles. Los asistentes también guardan aquí lo que les pidas.</p>
+          <div className="row-btns">
+            <button type="button" className="btn primary" onClick={() => setOpen('new')}>
+              <Plus size={18} /> Nueva nota
+            </button>
+          </div>
         </Empty>
       )}
       <div className="rows cards">
@@ -119,15 +162,18 @@ export function NotesTab({ trip }: { trip: Trip }) {
             <FileText size={19} />
             <span className="what">
               <b>{n.title}</b>
-              <small>{n.body.replace(/[#*_>|`[\]-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 70)}</small>
+              <small className="one">{n.body.replace(/[#*_>|`[\]-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 120)}</small>
             </span>
+            <ChevronRight size={18} />
           </button>
         ))}
       </div>
-      <button type="button" className="new" style={{ marginTop: 8 }} onClick={() => setOpen('new')}>
-        <Plus size={18} /> Nueva nota
-      </button>
-      {open && <NoteSheet trip={trip} note={open === 'new' ? undefined : open} onClose={() => setOpen(undefined)} />}
+      {list.length > 0 && (
+        <button type="button" className="new" onClick={() => setOpen('new')}>
+          <Plus size={18} /> Nueva nota
+        </button>
+      )}
+      <Presence>{open && <NoteSheet trip={trip} note={open === 'new' ? undefined : open} onClose={() => setOpen(undefined)} />}</Presence>
     </>
   );
 }
@@ -142,14 +188,29 @@ function NoteSheet({ trip, note, onClose }: { trip: Trip; note?: Note; onClose: 
       });
     onClose();
   };
+  const remove = () => {
+    void del('notes', note!.id);
+    onClose();
+    toast('Nota eliminada', { label: 'Deshacer', run: () => void put('notes', note!) });
+  };
   return (
     <Sheet
       title={editing ? (note ? 'Editar nota' : 'Nueva nota') : note!.title}
       onClose={onClose}
+      menu={
+        note && !editing
+          ? [
+              { label: 'Compartir', icon: Share2, run: () => shareText(note.title, note.body) },
+              { label: 'Duplicar', icon: CopyPlus, run: () => (onClose(), void put('notes', { ...note, id: uid(), title: `${note.title} (copia)`, updatedAt: Date.now() }).then(() => toast('Nota duplicada'))) },
+              '-',
+              { label: 'Eliminar', icon: Trash2, bad: true, run: remove },
+            ]
+          : undefined
+      }
       footer={
         <>
           {note && (
-            <button type="button" className="btn danger" onClick={() => { void del('notes', note.id); onClose(); toast('Nota eliminada', { label: 'Deshacer', run: () => void put('notes', note) }); }}>
+            <button type="button" className="btn danger" onClick={remove}>
               Eliminar
             </button>
           )}
@@ -181,6 +242,11 @@ function NoteSheet({ trip, note, onClose }: { trip: Trip; note?: Note; onClose: 
   );
 }
 
+const shareText = (title: string, text: string) => {
+  if (navigator.share) void navigator.share({ title, text }).catch(() => undefined);
+  else void navigator.clipboard.writeText(text).then(() => toast('Copiada'), () => toast('No se pudo copiar'));
+};
+
 /* ---------- Documentos ---------- */
 
 export function DocsTab({ trip }: { trip: Trip }) {
@@ -188,6 +254,7 @@ export function DocsTab({ trip }: { trip: Trip }) {
   const [open, setOpen] = useState<Doc>();
   if (!docs) return null;
   const add = async (files: File[]) => {
+    if (!files.length) return;
     try {
       for (const f of files) {
         const id = uid();
@@ -222,50 +289,75 @@ export function DocsTab({ trip }: { trip: Trip }) {
                   <b>{d.name}</b>
                   <small>{bytes(d.size)}</small>
                 </span>
+                <ChevronRight size={18} />
               </button>
             ))}
           </div>
           <div style={{ marginTop: 16 }}>{input('btn wide')}</div>
         </>
       )}
-      {open && <DocSheet doc={open} onClose={() => setOpen(undefined)} />}
+      <Presence>{open && <DocSheet doc={open} onClose={() => setOpen(undefined)} />}</Presence>
     </>
   );
 }
 function DocSheet({ doc, onClose }: { doc: Doc; onClose: () => void }) {
   const url = useStoredUrl(doc.id);
+  const [name, setName] = useState<string>();
   const image = doc.mime.startsWith('image/');
+  const renaming = name !== undefined;
+  const share = () => void get('blobs', doc.id).then((r) => r && shareFile(r.blob, doc.name));
+  const remove = async () => {
+    const blob = await get('blobs', doc.id);
+    await del('docs', doc.id);
+    await del('blobs', doc.id);
+    onClose();
+    toast('Documento eliminado', { label: 'Deshacer', run: () => void (blob && put('blobs', blob).then(() => put('docs', doc))) });
+  };
   return (
     <Sheet
-      title={doc.name}
+      title={renaming ? 'Cambiar nombre' : doc.name}
       onClose={onClose}
+      menu={
+        renaming
+          ? undefined
+          : [
+              { label: 'Compartir', icon: Share2, run: share },
+              { label: 'Cambiar nombre', icon: Pencil, run: () => setName(doc.name) },
+              '-',
+              { label: 'Eliminar', icon: Trash2, bad: true, run: () => void remove() },
+            ]
+      }
       footer={
-        <>
-          <button
-            type="button"
-            className="btn danger"
-            onClick={async () => {
-              const blob = await get('blobs', doc.id);
-              await del('docs', doc.id);
-              await del('blobs', doc.id);
-              onClose();
-              toast('Documento eliminado', { label: 'Deshacer', run: () => void (blob && put('blobs', blob).then(() => put('docs', doc))) });
-            }}
-          >
-            Eliminar
+        renaming ? (
+          <button type="button" className="btn primary" disabled={!name.trim()} onClick={() => (void put('docs', { ...doc, name: name.trim() }), onClose())}>
+            Guardar
           </button>
-          <button type="button" className="btn" onClick={() => void get('blobs', doc.id).then((r) => r && shareFile(r.blob, doc.name))}>
-            Compartir
-          </button>
-          {url && !image && (
-            <a className="btn primary" href={url} target="_blank" rel="noopener">
-              Abrir
-            </a>
-          )}
-        </>
+        ) : (
+          <>
+            <button type="button" className="btn danger" onClick={() => void remove()}>
+              Eliminar
+            </button>
+            <button type="button" className="btn" onClick={share}>
+              Compartir
+            </button>
+            {url && !image && (
+              <a className="btn primary" href={url} target="_blank" rel="noopener">
+                Abrir
+              </a>
+            )}
+          </>
+        )
       }
     >
-      {image && url ? <img src={url} alt={doc.name} style={{ width: '100%', borderRadius: 8 }} /> : <p className="muted">{bytes(doc.size)} · Guardado en este móvil</p>}
+      {renaming ? (
+        <Field label="Nombre">
+          <input value={name} autoFocus onChange={(e) => setName(e.target.value)} />
+        </Field>
+      ) : image && url ? (
+        <img src={url} alt={doc.name} className="doc-pic" />
+      ) : (
+        <p className="muted">{bytes(doc.size)} · Guardado en este móvil</p>
+      )}
     </Sheet>
   );
 }

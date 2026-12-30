@@ -48,7 +48,7 @@ La clave se guarda en el móvil, solo se envía a la API de Anthropic (la de You
 
 ## Tus datos
 
-Viajes, fotos, vídeos y documentos se guardan en el propio móvil. No hay servidor ni cuenta. Si se borra la app, se pierden: en **Ajustes → Tus datos** puedes descargar una copia y restaurarla en otro móvil.
+Viajes, fotos, vídeos y documentos se guardan en el propio móvil. No hay servidor ni cuenta. Si se borra la app, se pierden: en **Ajustes → Tus datos y copias** puedes descargar una copia y restaurarla en otro móvil.
 
 Los servicios externos reciben solo lo necesario para responder: el nombre o las coordenadas de un sitio, las monedas que conviertes, al preparar un viaje la ruta, las fechas, el número de viajeros y el tope por noche (Kiwi.com, lastminute.com y trivago), el destino, las fechas y cuántos sois si buscas lo más barato (GuruWalk), las coordenadas de salida y llegada y la fecha (Transitous y el servidor de rutas de OpenStreetMap), las de casa y el destino para saber qué aeropuertos quedan cerca por carretera, si buscas lo más barato (el mismo servidor de OpenStreetMap), las del destino si se piden rutas de montaña (Private.coffee), el destino, el aeropuerto, el mes, las noches y cuántos sois al abrir el calendario (Kiwi.com y trivago) o al comparar con unos días antes y después (también lastminute.com), el nombre del destino si conectas YouTube (Google) y, si usas los asistentes, tus mensajes, los adjuntos y los datos del viaje abierto.
 
@@ -76,7 +76,7 @@ npm test         # pruebas
 npm run build    # compila en dist/
 ```
 
-React, TypeScript y Vite. Los datos se guardan en IndexedDB (`src/lib/db.ts`), la preparación automática en `src/lib/autoplan.ts`, con los precios en `src/lib/prices.ts`, el tren, autobús y coche en `src/lib/routes.ts` y la montaña en `src/lib/outdoors.ts`, los asistentes en `src/lib/agents.ts` y los tres aspectos en `src/styles.css`.
+React, TypeScript y Vite. Los datos se guardan en IndexedDB (`src/lib/db.ts`), la preparación automática en `src/lib/autoplan.ts`, con los precios en `src/lib/prices.ts`, el tren, autobús y coche en `src/lib/routes.ts` y la montaña en `src/lib/outdoors.ts`, los asistentes en `src/lib/agents.ts` y los tres aspectos en `src/styles.css`. Las piezas de la interfaz están en `src/ui`: el paso entre pantallas en `nav.ts`, los menús en `menu.tsx` y el movimiento en `motion.tsx`. Si el móvil pide menos movimiento, la app no anima nada.
 
 ## Fuentes
 

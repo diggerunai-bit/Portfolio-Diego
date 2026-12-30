@@ -1,37 +1,24 @@
 import {
-  BedDouble, Check as CheckIcon, ChevronDown, CircleDashed, Plane, Ticket, TrainFront, UtensilsCrossed, X, type LucideIcon,
+  ArrowLeft, BedDouble, Check as CheckIcon, ChevronDown, CircleDashed, Minus, MoreHorizontal, Plane, Plus, Ticket, TrainFront, UtensilsCrossed, X, type LucideIcon,
 } from 'lucide-react';
 import {
-  useEffect, useId, useMemo, useRef, useState, type CSSProperties, type InputHTMLAttributes, type ReactNode,
+  lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type InputHTMLAttributes, type ReactNode,
 } from 'react';
-import Markdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { createPortal } from 'react-dom';
 import { applyUpdate, laterUpdate, useUpdate } from './update';
 import { searchCities, type Place } from '../lib/api';
-import { airport, searchAirports, type Airport } from '../lib/airports';
+import { airport, cityName, searchAirports, type Airport } from '../lib/airports';
 import { parseNumber } from '../lib/budget';
 import { useStoredUrl } from '../lib/media';
 import type { Kind, Trip } from '../lib/types';
+import { MenuButton, type Entry } from './menu';
+import { calm, OUT, Pic, useLeaving, useThumb } from './motion';
 
-/* ---------- Navegación ---------- */
+import { back, go } from './nav';
 
-export const go = (path: string, replace = false) => {
-  if (replace) location.replace(`#${path}`);
-  else location.hash = path;
-};
-const read = () => {
-  const [path, query] = (location.hash.slice(1) || '/').split('?');
-  return { parts: path!.split('/').filter(Boolean).map(decodeURIComponent), query: new URLSearchParams(query) };
-};
-export function useRoute() {
-  const [r, set] = useState(read);
-  useEffect(() => {
-    const on = () => set(read());
-    addEventListener('hashchange', on);
-    return () => removeEventListener('hashchange', on);
-  }, []);
-  return r;
-}
+export { go, back };
+export { MenuButton, type Entry } from './menu';
+export { Fold, Pic, Presence, Slide, useGrow } from './motion';
 
 /* ---------- Iconos por tipo ---------- */
 
@@ -49,40 +36,110 @@ export function KindIcon({ kind, size = 18 }: { kind: Kind; size?: number }) {
 
 /* ---------- Hoja inferior ---------- */
 
-export function Sheet({ title, onClose, children, footer }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode }) {
+let sheets = 0;
+/** Hoja que sube desde abajo. Se cierra con la cruz, tocando fuera, con «atrás» o arrastrando la cabecera hacia abajo. */
+export function Sheet({ title, onClose, children, footer, menu }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; menu?: Entry[] }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const leaving = useLeaving();
   const id = useId();
-  useEffect(() => {
+  useLayoutEffect(() => {
     const d = ref.current!;
-    if (!d.open) d.showModal();
+    d.showModal();
+    sheets++;
     document.documentElement.classList.add('locked');
     return () => {
-      if (document.querySelectorAll('dialog[open]').length <= 1) document.documentElement.classList.remove('locked');
+      // Al cerrarla, el foco vuelve al botón que la abrió.
+      d.close();
+      if (!--sheets) document.documentElement.classList.remove('locked');
     };
   }, []);
-  return (
+  const close = () => !leaving && onClose();
+  const drag = useRef<{ y: number; at: number; dy: number; v: number }>(undefined);
+  const drop = (cancel: boolean) => {
+    const g = drag.current;
+    drag.current = undefined;
+    if (!g) return;
+    if (!cancel && (g.dy > 110 || (g.dy > 24 && g.v > 0.5))) return close();
+    const b = body.current!;
+    b.style.transition = calm() ? '' : `transform ${OUT}ms var(--ease)`;
+    b.style.transform = '';
+  };
+  return createPortal(
     <dialog
       ref={ref}
-      className="sheet"
+      className={`sheet${leaving ? ' leaving' : ''}`}
       aria-labelledby={id}
       onCancel={(e) => {
+        if (e.target !== e.currentTarget) return;
         e.preventDefault();
-        onClose();
+        close();
       }}
-      onClick={(e) => e.target === e.currentTarget && onClose()}
+      onClick={(e) => e.target === e.currentTarget && close()}
     >
-      <div className="sheet-body">
-        <header className="sheet-head">
+      <div className="sheet-body" ref={body}>
+        <header
+          className="sheet-head"
+          onPointerDown={(e) => {
+            // Lo que se toca en el menú de la cabecera también llega aquí, aunque no esté dentro de ella.
+            const on = e.target as HTMLElement;
+            if (!e.isPrimary || !e.currentTarget.contains(on) || on.closest('button, a')) return;
+            e.currentTarget.setPointerCapture(e.pointerId);
+            drag.current = { y: e.clientY, at: e.timeStamp, dy: 0, v: 0 };
+            body.current!.style.transition = '';
+          }}
+          onPointerMove={(e) => {
+            const g = drag.current;
+            if (!g) return;
+            const dy = Math.max(0, e.clientY - g.y);
+            g.v = (dy - g.dy) / Math.max(1, e.timeStamp - g.at);
+            g.dy = dy;
+            g.at = e.timeStamp;
+            body.current!.style.transform = `translateY(${dy}px)`;
+          }}
+          onPointerUp={() => drop(false)}
+          onPointerCancel={() => drop(true)}
+        >
           <h2 id={id}>{title}</h2>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Cerrar">
-            <X size={20} />
+          {!!menu?.length && (
+            <MenuButton label={`Opciones de ${title}`} items={menu} className="icon-btn round">
+              <MoreHorizontal size={19} />
+            </MenuButton>
+          )}
+          <button type="button" className="icon-btn round" onClick={close} aria-label="Cerrar">
+            <X size={18} strokeWidth={2.2} />
           </button>
         </header>
         <div className="sheet-scroll">{children}</div>
         {footer && <footer className="sheet-foot">{footer}</footer>}
       </div>
-    </dialog>
+    </dialog>,
+    document.body,
   );
+}
+
+/** Aviso de un formulario. Se pone a la vista solo: puede estar más abajo de lo que se ve. */
+export function Oops({ text }: { text?: string }) {
+  const ref = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (text) ref.current?.scrollIntoView({ block: 'nearest', behavior: calm() ? 'auto' : 'smooth' });
+  }, [text]);
+  if (!text) return null;
+  return (
+    <p className="failed" role="alert" ref={ref}>
+      {text}
+    </p>
+  );
+}
+
+/** Para los botones de guardar: dos toques seguidos no guardan dos veces. */
+export function useOnce<A extends unknown[]>(fn: (...a: A) => Promise<unknown>) {
+  const busy = useRef(false);
+  return (...a: A) => {
+    if (busy.current) return;
+    busy.current = true;
+    void fn(...a).finally(() => (busy.current = false));
+  };
 }
 
 export function Confirm({ title, text, action, onYes, onClose }: { title: string; text: string; action: string; onYes: () => void; onClose: () => void }) {
@@ -113,13 +170,32 @@ export function Confirm({ title, text, action, onYes, onClose }: { title: string
   );
 }
 
+/* ---------- Página interior ---------- */
+
+/** Pantalla que cuelga de otra: flecha de vuelta, título y, si hace falta, su menú. */
+export function Page({ title, up, menu, children }: { title: string; /** A dónde se vuelve. */ up: string; menu?: ReactNode; children: ReactNode }) {
+  return (
+    <main className="screen page">
+      <header className="page-head">
+        <button type="button" className="icon-btn" onClick={() => back(up)} aria-label="Volver">
+          <ArrowLeft size={21} />
+        </button>
+        <h1>{title}</h1>
+        {menu}
+      </header>
+      {children}
+    </main>
+  );
+}
+
 /* ---------- Avisos ---------- */
 
-type Toast = { id: number; text: string; action?: { label: string; run: () => void } };
+type Toast = { id: number; text: string; action?: { label: string; run: () => void }; out?: boolean };
 let show: ((t: Omit<Toast, 'id'>) => void) | undefined;
 export const toast = (text: string, action?: Toast['action']) => show?.({ text, action });
 export function Toasts() {
   const [t, set] = useState<Toast>();
+  const box = useRef<HTMLDivElement>(null);
   const fresh = useUpdate();
   useEffect(() => {
     let n = 0;
@@ -128,13 +204,22 @@ export function Toasts() {
       show = undefined;
     };
   }, []);
+  const hide = () => set((x) => x && { ...x, out: true });
   useEffect(() => {
     if (!t) return;
-    const k = setTimeout(() => set(undefined), t.action ? 7000 : 3500);
+    const k = t.out ? setTimeout(() => set(undefined), OUT) : setTimeout(hide, t.action ? 7000 : 3500);
     return () => clearTimeout(k);
   }, [t]);
+  // Por encima de cualquier hoja abierta: si no, el aviso quedaría tapado por ella.
+  const any = !!t || fresh;
+  useLayoutEffect(() => {
+    const b = box.current!;
+    if (!b.showPopover) return;
+    if (b.matches(':popover-open')) b.hidePopover();
+    if (any) b.showPopover();
+  }, [any, t?.id]);
   return (
-    <div className="toasts" role="status">
+    <div className="toasts" role="status" ref={box} popover="manual">
       {fresh && (
         <div className="toast">
           <span>Hay una versión nueva</span>
@@ -147,14 +232,14 @@ export function Toasts() {
         </div>
       )}
       {t && (
-        <div className="toast" key={t.id}>
+        <div className={`toast${t.out ? ' leaving' : ''}`} key={t.id}>
           <span>{t.text}</span>
           {t.action && (
             <button
               type="button"
               onClick={() => {
                 t.action!.run();
-                set(undefined);
+                hide();
               }}
             >
               {t.action.label}
@@ -179,13 +264,71 @@ export function Field({ label, hint, children }: { label: string; hint?: ReactNo
 }
 
 export function Seg<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: { id: T; label: ReactNode }[]; onChange: (v: T) => void }) {
+  const ref = useThumb<HTMLDivElement>('[aria-checked=true]', value);
   return (
-    <div className="seg" role="radiogroup" aria-label={label}>
+    <div className="seg" role="radiogroup" aria-label={label} ref={ref}>
       {options.map((o) => (
-        <button key={o.id} type="button" role="radio" aria-checked={o.id === value} onClick={() => onChange(o.id)}>
+        <button key={o.id} type="button" role="radio" aria-checked={o.id === value} onClick={() => o.id !== value && onChange(o.id)}>
           {o.label}
         </button>
       ))}
+    </div>
+  );
+}
+/** Submenú de un apartado: la misma pieza que `Seg`, pero cada opción es una pantalla. */
+export function SubNav({ label, value, options }: { label: string; value: string; options: { id: string; label: ReactNode; href: string; onClick?: () => void }[] }) {
+  const ref = useThumb<HTMLElement>('[aria-current]', value);
+  return (
+    <nav className="seg subnav" aria-label={label} ref={ref}>
+      {options.map((o) => (
+        <a
+          key={o.id}
+          href={o.href}
+          aria-current={o.id === value ? 'page' : undefined}
+          onClick={(e) => {
+            // Cambiar de vista no llena el historial: «atrás» sale de la pantalla, no recorre el submenú.
+            e.preventDefault();
+            if (o.onClick) o.onClick();
+            else go(o.href.slice(1), true);
+          }}
+        >
+          {o.label}
+        </a>
+      ))}
+    </nav>
+  );
+}
+
+/** Cantidad con botones de menos y más. También se puede escribir. */
+export function Stepper({ label, value, min = 1, max = 99, onChange }: { label: string; value: number; min?: number; max?: number; onChange: (n: number) => void }) {
+  const id = useId();
+  const [text, setText] = useState<string>();
+  const to = (n: number) => onChange(Math.min(max, Math.max(min, Math.round(n))));
+  return (
+    <div className="field">
+      <label className="field-label" htmlFor={id}>
+        {label}
+      </label>
+      <span className="count">
+        <button type="button" className="icon-btn" aria-label={`${label}: uno menos`} disabled={value <= min} onClick={() => to(value - 1)}>
+          <Minus size={18} />
+        </button>
+        <input
+          id={id}
+          inputMode="numeric"
+          value={text ?? String(value)}
+          onFocus={(e) => e.target.select()}
+          onChange={(e) => {
+            const raw = e.target.value.replace(/\D/g, '').slice(0, 3);
+            setText(raw);
+            if (+raw >= min) to(+raw);
+          }}
+          onBlur={() => setText(undefined)}
+        />
+        <button type="button" className="icon-btn" aria-label={`${label}: uno más`} disabled={value >= max} onClick={() => to(value + 1)}>
+          <Plus size={18} />
+        </button>
+      </span>
     </div>
   );
 }
@@ -214,26 +357,36 @@ export function NumberInput({ value, onChange, ...rest }: { value?: number; onCh
     />
   );
 }
-function Suggest<T>({ text, setText, find, render, pick, ...rest }: {
+function Suggest<T>({ text, setText, find, render, pick, onLeave, ...rest }: {
   text: string;
   setText: (s: string) => void;
   find: (s: string) => Promise<T[]>;
   render: (t: T) => [string, string];
   pick: (t: T) => void;
+  /** Se ha salido del campo sin elegir nada de la lista. */
+  onLeave?: () => void;
 } & Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'list'>) {
   const [list, set] = useState<T[]>([]);
   const [typing, setTyping] = useState(false);
+  const [cur, setCur] = useState(-1);
   const id = useId();
+  const leave = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(leave.current), []);
   useEffect(() => {
     if (!typing || text.trim().length < 2) return set([]);
     let alive = true;
-    const k = setTimeout(() => void find(text).then((r) => alive && set(r), () => undefined), 250);
+    const k = setTimeout(() => void find(text).then((r) => alive && (set(r), setCur(-1)), () => undefined), 250);
     return () => {
       alive = false;
       clearTimeout(k);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [text, typing]);
+  const open = typing && list.length > 0;
+  const choose = (t: T) => {
+    pick(t);
+    setTyping(false);
+  };
   return (
     <span className="suggest">
       <input
@@ -241,30 +394,42 @@ function Suggest<T>({ text, setText, find, render, pick, ...rest }: {
         value={text}
         autoComplete="off"
         role="combobox"
-        aria-expanded={list.length > 0}
+        aria-expanded={open}
         aria-controls={id}
+        aria-activedescendant={open && cur >= 0 ? `${id}${cur}` : undefined}
         onChange={(e) => {
           setTyping(true);
           setText(e.target.value);
         }}
-        onBlur={() => setTimeout(() => setTyping(false), 200)}
+        onKeyDown={(e) => {
+          if (!open) return;
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            setCur((cur + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length);
+          } else if (e.key === 'Enter') {
+            // «Intro» en el teclado del móvil elige lo primero de la lista.
+            e.preventDefault();
+            choose(list[Math.max(cur, 0)]!);
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            setTyping(false);
+          }
+        }}
+        onBlur={() => {
+          leave.current = setTimeout(() => {
+            setTyping(false);
+            if (typing) onLeave?.();
+          }, 200);
+        }}
+        onFocus={() => clearTimeout(leave.current)}
       />
-      {typing && list.length > 0 && (
+      {open && (
         <span className="suggest-list" id={id} role="listbox">
           {list.map((t, i) => {
             const [a, b] = render(t);
             return (
-              <button
-                key={i}
-                type="button"
-                role="option"
-                aria-selected={false}
-                onPointerDown={(e) => e.preventDefault()}
-                onClick={() => {
-                  pick(t);
-                  setTyping(false);
-                }}
-              >
+              <button key={i} id={`${id}${i}`} type="button" role="option" aria-selected={i === cur} onPointerDown={(e) => e.preventDefault()} onClick={() => choose(t)}>
                 <b>{a}</b>
                 <small>{b}</small>
               </button>
@@ -291,9 +456,10 @@ export function CityInput({ value, onChange, ...rest }: { value: string; onChang
 
 export function AirportInput({ code, onChange, ...rest }: { code?: string; onChange: (a?: Airport) => void } & Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'>) {
   const [text, set] = useState('');
-  useEffect(() => {
-    if (code) void airport(code).then((a) => a && set(`${a.city} (${a.code})`));
-  }, [code]);
+  // Enseña siempre el aeropuerto que vale de verdad: lo que se quede a medio escribir no cuenta.
+  const right = () => void airport(code).then((a) => set(a ? `${cityName(a)} (${a.code})` : ''));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(right, [code]);
   return (
     <Suggest
       placeholder="Ciudad o código"
@@ -304,28 +470,32 @@ export function AirportInput({ code, onChange, ...rest }: { code?: string; onCha
         if (!s) onChange(undefined);
       }}
       find={searchAirports}
-      render={(a: Airport) => [`${a.city} (${a.code})`, a.name]}
+      render={(a: Airport) => [`${cityName(a)} (${a.code})`, a.name]}
       pick={(a) => {
-        set(`${a.city} (${a.code})`);
+        set(`${cityName(a)} (${a.code})`);
         onChange(a);
       }}
+      onLeave={right}
     />
   );
 }
 
 export function TripPicker({ trips, value, onChange, none = 'Sin viaje' }: { trips: Trip[]; value?: string; onChange: (id?: string) => void; none?: string }) {
+  const cur = trips.find((t) => t.id === value);
   return (
-    <span className="picker">
-      <select aria-label="Viaje" value={value ?? ''} onChange={(e) => onChange(e.target.value || undefined)}>
-        <option value="">{none}</option>
-        {trips.map((t) => (
-          <option key={t.id} value={t.id}>
-            {t.emoji} {t.title}
-          </option>
-        ))}
-      </select>
+    <MenuButton
+      label={`Viaje: ${cur?.title ?? none}`}
+      title="¿Para qué viaje?"
+      className="pill"
+      items={[
+        ...trips.map((t): Entry => ({ label: t.title, icon: <span>{t.emoji}</span>, on: t.id === cur?.id, run: () => onChange(t.id) })),
+        '-',
+        { label: none, on: !cur, run: () => onChange(undefined) },
+      ]}
+    >
+      <span className="pill-text">{cur ? `${cur.emoji} ${cur.title}` : none}</span>
       <ChevronDown size={16} aria-hidden />
-    </span>
+    </MenuButton>
   );
 }
 
@@ -341,8 +511,17 @@ export function Empty({ emoji, title, children }: { emoji: string; title: string
   );
 }
 
-export function Loading({ error, retry, what }: { error?: string; retry?: () => void; what: string }) {
-  if (!error) return <p className="muted loading">Cargando {what}…</p>;
+/** Silueta de lo que está por llegar, o el motivo por el que no llega. */
+export function Loading({ error, retry, what, like = 'filas' }: { error?: string; retry?: () => void; what: string; like?: 'filas' | 'tiempo' | 'texto' }) {
+  if (!error)
+    return (
+      <div className={`bones ${like}`} role="status">
+        <span className="sr">Cargando {what}…</span>
+        {Array.from({ length: { filas: 4, tiempo: 6, texto: 5 }[like] }, (_, i) => (
+          <i key={i} aria-hidden />
+        ))}
+      </div>
+    );
   return (
     <p className="muted loading">
       No he podido cargar {what}: {error.charAt(0).toLowerCase() + error.slice(1)}.{' '}
@@ -358,36 +537,18 @@ export function Loading({ error, retry, what }: { error?: string; retry?: () => 
 export function Tick({ on, onChange, label }: { on: boolean; onChange: () => void; label: string }) {
   return (
     <button type="button" className="tick" role="checkbox" aria-checked={on} aria-label={label} onClick={onChange}>
-      {on && <CheckIcon size={14} strokeWidth={3} />}
+      <CheckIcon size={14} strokeWidth={3} aria-hidden />
     </button>
   );
 }
 
-export function Md({ children }: { children: string }) {
-  return (
-    <div className="md">
-      <Markdown
-        remarkPlugins={[remarkGfm]}
-        components={{
-          a: ({ href, children: c }) => (
-            <a href={href} target="_blank" rel="noopener noreferrer">
-              {c}
-            </a>
-          ),
-          table: ({ children: c }) => (
-            <div className="table-wrap">
-              <table>{c}</table>
-            </div>
-          ),
-          // Las imágenes remotas no se cargan: podrían usarse para sacar datos de la conversación.
-          img: ({ alt }) => <em>{alt}</em>,
-        }}
-      >
-        {children}
-      </Markdown>
-    </div>
-  );
-}
+const Text = lazy(() => import('./md'));
+/** Texto con formato. El lector pesa, así que solo se carga cuando hace falta. */
+export const Md = ({ children }: { children: string }) => (
+  <Suspense fallback={<Loading what="el texto" like="texto" />}>
+    <Text>{children}</Text>
+  </Suspense>
+);
 
 /* ---------- Portadas ---------- */
 
@@ -431,6 +592,11 @@ function Contours({ seed }: { seed: string }) {
 }
 
 export function Cover({ trip }: { trip: Trip }) {
-  const url = useStoredUrl(trip.cover, trip.coverCredit);
-  return <div className="cover">{url ? <img src={url} alt="" /> : <Contours seed={trip.id} />}</div>;
+  const url = useStoredUrl(trip.cover);
+  return (
+    <div className="cover">
+      <Contours seed={trip.id} />
+      <Pic src={url} />
+    </div>
+  );
 }

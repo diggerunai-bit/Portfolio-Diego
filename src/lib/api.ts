@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { addDays, cap, daysBetween, today } from './dates';
-import { fold, searchAirports } from './airports';
+import { cityName, fold, searchAirports } from './airports';
 import type { Sight } from './types';
 
 export class NetError extends Error {}
@@ -8,7 +8,7 @@ export class NetError extends Error {}
 async function json<T>(url: string, again = true): Promise<T> {
   let r: Response;
   try {
-    r = await fetch(url);
+    r = await fetch(url, { signal: AbortSignal.timeout(20000) });
   } catch {
     throw new NetError(navigator.onLine === false ? 'Sin conexión' : 'No se pudo conectar con el servicio');
   }
@@ -22,7 +22,9 @@ async function json<T>(url: string, again = true): Promise<T> {
     throw new NetError('El servicio está saturado, prueba en un rato');
   }
   if (!r.ok) throw new NetError(`El servicio respondió con un error (${r.status})`);
-  return (await r.json()) as T;
+  return r.json().catch(() => {
+    throw new NetError('El servicio ha respondido algo que no se entiende');
+  }) as Promise<T>;
 }
 
 /** Carga con estado. `key` indefinida = no cargar todavía. */
@@ -72,7 +74,7 @@ export async function searchCities(text: string): Promise<Place[]> {
     // Sin conexión: el listado de aeropuertos sirve de callejero de ciudades.
     const region = new Intl.DisplayNames('es', { type: 'region' });
     return (await searchAirports(text, 6)).map((a) => ({
-      name: a.city,
+      name: cityName(a),
       detail: `${region.of(a.country) ?? a.country} · ${a.code}`,
       lat: a.lat,
       lon: a.lon,
@@ -364,8 +366,8 @@ export async function destinationPhoto(destination: string): Promise<{ blob: Blo
   const p = r.query?.pages?.[0];
   const src = p?.thumbnail?.source;
   if (!src || /\.svg/i.test(src)) return null;
-  const img = await fetch(src);
-  if (!img.ok) return null;
+  const img = await fetch(src, { signal: AbortSignal.timeout(30000) }).catch(() => undefined);
+  if (!img?.ok) return null;
   return { blob: await img.blob(), credit: p?.fullurl ?? src };
 }
 

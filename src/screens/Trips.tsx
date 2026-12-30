@@ -1,17 +1,18 @@
-import { Plus } from 'lucide-react';
+import { MoreHorizontal, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { nearestAirport } from '../lib/airports';
 import { currencies, currencyName, destinationPhoto, type Place } from '../lib/api';
 import { LEVELS, LEVEL_LABEL } from '../lib/budget';
-import { countdown, dayShort, phase, rangeLabel } from '../lib/dates';
+import { countdown, dayShort, phase, rangeLabel, today } from '../lib/dates';
 import { all, get, put, uid, useLive, useSettings } from '../lib/db';
 import { addDemo } from '../lib/demo';
 import { planTrip } from '../lib/autoplan';
 import { setCover } from '../lib/media';
 import { Wants } from './Prepare';
-import type { Level, Trip } from '../lib/types';
-import { AirportInput, CityInput, Cover, Empty, Field, go, NumberInput, Seg, Sheet, toast } from '../ui/base';
+import type { Level, Trip, Way } from '../lib/types';
+import { AirportInput, CityInput, Cover, Empty, Field, Fold, go, MenuButton, NumberInput, Oops, Presence, Seg, Sheet, Stepper, toast, useOnce } from '../ui/base';
 import { DatesField } from '../ui/Dates';
+import { TripAsks, tripMenu } from './Trip';
 
 export const sortTrips = (a: Trip, b: Trip) => (a.start ?? '9').localeCompare(b.start ?? '9') || a.createdAt - b.createdAt;
 
@@ -21,17 +22,24 @@ function Card({ trip, first }: { trip: Trip; first?: boolean }) {
     style === 'pagina' ? trip.emoji
     : style === 'salidas' ? (trip.start ? dayShort(trip.start) : '--')
     : <Cover trip={trip} />;
+  const [ask, setAsk] = useState<'edit' | 'delete'>();
   return (
-    <a className={`trip-card${first ? ' first' : ''}`} href={`#/viaje/${trip.id}`}>
-      <span className="pic">{pic}</span>
-      <span className="what">
-        <b>{trip.title}</b>
-        <small>
-          {[trip.destination !== trip.title && trip.destination, style !== 'salidas' && rangeLabel(trip.start, trip.end)].filter(Boolean).join(' · ')}
-        </small>
-      </span>
-      <span className="when">{countdown(trip.start, trip.end)}</span>
-    </a>
+    <article className={`trip-card${first ? ' first' : ''}`} data-now={(!!trip.start && trip.start < today() && (trip.end ?? trip.start) >= today()) || undefined}>
+      <a href={`#/viaje/${trip.id}`}>
+        <span className="pic">{pic}</span>
+        <span className="what">
+          <b>{trip.title}</b>
+          <small>
+            {[trip.destination !== trip.title && trip.destination, style !== 'salidas' && rangeLabel(trip.start, trip.end)].filter(Boolean).join(' · ')}
+          </small>
+        </span>
+        <span className="when">{countdown(trip.start, trip.end)}</span>
+      </a>
+      <MenuButton label={`Opciones de ${trip.title}`} title={trip.title} items={() => tripMenu(trip, setAsk)}>
+        <MoreHorizontal size={19} />
+      </MenuButton>
+      <TripAsks trip={trip} ask={ask} onClose={() => setAsk(undefined)} />
+    </article>
   );
 }
 
@@ -95,11 +103,16 @@ export function Trips() {
           </div>
         </section>
       )}
-      {creating && <TripSheet onClose={() => setCreating(false)} />}
+      <Presence>{creating && <TripSheet onClose={() => setCreating(false)} />}</Presence>
     </main>
   );
 }
 
+const BY: Record<Way, string> = { avion: 'Avión', tren: 'Tren', bus: 'Bus', coche: 'Coche' };
+const lines = (text: string) => {
+  const n = text.split('\n').filter((l) => l.trim()).length;
+  return n === 1 ? '1 cosa' : `${n} cosas`;
+};
 const EMOJIS = ['🧳', '🏖️', '🏔️', '🏙️', '🏛️', '🌴', '🎿', '🚐', '🍝', '🎡', '🏝️', '🕌', '🗼', '🍣', '🌮', '🐘', '⛵', '🎒'];
 
 export function TripSheet({ trip, onClose }: { trip?: Trip; onClose: () => void }) {
@@ -121,7 +134,7 @@ export function TripSheet({ trip, onClose }: { trip?: Trip; onClose: () => void 
     end: t.end || t.start,
   } as Trip;
 
-  const save = async (search = false) => {
+  const save = useOnce(async (search: boolean) => {
     const destination = t.destination?.trim();
     if (!destination) return setError('Escribe el destino para poder guardar el viaje.');
     if (t.start && t.end && t.end < t.start) return setError('La vuelta no puede ser antes de la ida.');
@@ -148,7 +161,7 @@ export function TripSheet({ trip, onClose }: { trip?: Trip; onClose: () => void 
       const cur = await get('trips', row.id);
       if (p && cur && !cur.cover) await setCover(cur, p.blob, p.credit).catch(() => undefined);
     } else toast('Viaje guardado');
-  };
+  });
 
   return (
     <Sheet
@@ -156,15 +169,15 @@ export function TripSheet({ trip, onClose }: { trip?: Trip; onClose: () => void 
       onClose={onClose}
       footer={
         trip ? (
-          <button type="button" className="btn primary" onClick={() => void save()}>
+          <button type="button" className="btn primary" onClick={() => save(false)}>
             Guardar
           </button>
         ) : (
           <>
-            <button type="button" className="btn" onClick={() => void save()}>
+            <button type="button" className="btn" onClick={() => save(false)}>
               Solo crear
             </button>
-            <button type="button" className="btn primary" onClick={() => void save(true)}>
+            <button type="button" className="btn primary" onClick={() => save(true)}>
               Crear y buscar todo
             </button>
           </>
@@ -184,9 +197,7 @@ export function TripSheet({ trip, onClose }: { trip?: Trip; onClose: () => void 
             }}
           />
         </Field>
-        <Field label="Viajeros">
-          <NumberInput value={t.travellers} onChange={(n) => up({ travellers: n && Math.max(1, Math.round(n)) })} />
-        </Field>
+        <Stepper label="Viajeros" value={t.travellers || 1} onChange={(travellers) => up({ travellers })} />
         <div className="field">
           <span className="field-label">Presupuesto</span>
           <Seg<'cifra' | 'barato'>
@@ -230,33 +241,43 @@ export function TripSheet({ trip, onClose }: { trip?: Trip; onClose: () => void 
           missing={t.destination?.trim() ? 'Elige el destino de la lista que sale al escribirlo y te digo qué días sale más barato.' : undefined}
           onChange={({ start, end }) => up({ start, end })}
         />
-        <Wants value={t} onChange={up} />
-        <div className="cols">
-          <Field label="Aeropuerto de salida">
-            <AirportInput code={t.origin ?? (trip ? undefined : settings.origin)} onChange={(a) => up({ origin: a?.code })} />
-          </Field>
-          <Field label="Aeropuerto de destino">
-            <AirportInput key={t.airport} code={t.airport} onChange={(a) => up({ airport: a?.code })} />
-          </Field>
+        <div className="folds">
+          <Fold title={<>Cómo ir y qué planes <small>{[t.by ? BY[t.by] : 'Da igual', t.outdoors ? (t.outdoors === 'mucho' ? 'Naturaleza' : 'Mezcla') : 'Ciudad'].join(' · ')}</small></>}>
+            <div className="form">
+              <Wants value={t} onChange={up} />
+            </div>
+          </Fold>
+          <Fold open={!!t.wishes} title={<>Apuntes: qué quieres hacer <small>{t.wishes?.trim() ? lines(t.wishes) : 'Opcional'}</small></>}>
+            <Field label="Una cosa por línea" hint="Lo busco en el mapa y lo meto en el plan.">
+              <textarea value={t.wishes ?? ''} rows={3} placeholder={'Ver el Coliseo\nCenar en Trastevere'} onChange={(e) => up({ wishes: e.target.value })} />
+            </Field>
+          </Fold>
+          <Fold title={<>Aeropuertos <small>{`${t.origin ?? (trip ? '?' : (settings.origin ?? '?'))} → ${t.airport ?? '?'}`}</small></>}>
+            <div className="cols">
+              <Field label="De salida">
+                <AirportInput code={t.origin ?? (trip ? undefined : settings.origin)} onChange={(a) => up({ origin: a?.code })} />
+              </Field>
+              <Field label="De destino">
+                <AirportInput code={t.airport} onChange={(a) => up({ airport: a?.code })} />
+              </Field>
+            </div>
+          </Fold>
+          <Fold title={<>Nombre e icono <small>{`${t.emoji ?? '🧳'} ${t.title?.trim() || t.destination?.trim() || 'Sin nombre'}`}</small></>}>
+            <div className="form">
+              <Field label="Nombre del viaje (opcional)">
+                <input value={t.title ?? ''} placeholder={t.destination || 'Luna de miel, Interrail…'} onChange={(e) => up({ title: e.target.value })} />
+              </Field>
+              <div className="chips wrap emojis" role="group" aria-label="Icono">
+                {[...new Set([t.emoji ?? '🧳', ...EMOJIS])].map((e) => (
+                  <button key={e} type="button" className="chip" aria-pressed={t.emoji === e} aria-label={`Icono ${e}`} onClick={() => up({ emoji: e })}>
+                    {e}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </Fold>
         </div>
-        <Field label="Apuntes: qué quieres hacer (opcional)" hint="Una cosa por línea. Lo busco en el mapa y lo meto en el plan.">
-          <textarea value={t.wishes ?? ''} rows={3} placeholder={'Ver el Coliseo\nCenar en Trastevere'} onChange={(e) => up({ wishes: e.target.value })} />
-        </Field>
-        <Field label="Nombre del viaje (opcional)">
-          <input value={t.title ?? ''} placeholder={t.destination || 'Luna de miel, Interrail…'} onChange={(e) => up({ title: e.target.value })} />
-        </Field>
-        <div className="chips" role="group" aria-label="Icono">
-          {[...new Set([t.emoji ?? '🧳', ...EMOJIS])].map((e) => (
-            <button key={e} type="button" className="chip" aria-pressed={t.emoji === e} aria-label={`Icono ${e}`} onClick={() => up({ emoji: e })}>
-              {e}
-            </button>
-          ))}
-        </div>
-        {error && (
-          <p className="failed" role="alert">
-            {error}
-          </p>
-        )}
+        <Oops text={error} />
       </div>
     </Sheet>
   );

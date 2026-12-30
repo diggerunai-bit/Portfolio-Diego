@@ -1,5 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import type { BlobRow, Chat, Check, Doc, Expense, Item, Journal, Media, Note, Search, Settings, Trip } from './types';
 
 interface Schema extends DBSchema {
@@ -76,16 +76,41 @@ export const all = async <S extends Store>(store: S) => (await (await db()).getA
 export const ofTrip = async <S extends TripStore>(store: S, tripId: string) =>
   (await (await db()).getAllFromIndex(store, 'tripId' as never, tripId as never)) as unknown as Rows[S][];
 
+/** Consultas de la pantalla que aún no han traído su primer dato. */
+let waiting = 0;
+/** Espera a que lo recién pintado tenga ya sus datos, para no enseñar una pantalla vacía. Nunca más de un instante. */
+export async function settled(max = 300) {
+  const until = performance.now() + max;
+  let calm = 0;
+  // Dos veces seguidas en calma: al llegar un dato se pinta algo que puede pedir otro.
+  while (calm < 2 && performance.now() < until) {
+    await new Promise((r) => setTimeout(r, 4));
+    calm = waiting ? 0 : calm + 1;
+  }
+}
+/** Cuenta como pendiente lo que tarde en llegar la primera vez. */
+export function useWaiting(ready: boolean) {
+  useLayoutEffect(() => {
+    if (ready) return;
+    waiting++;
+    return () => void waiting--;
+  }, [ready]);
+}
+
 /** Consulta que se repite sola cuando cambia alguno de los almacenes indicados. */
 export function useLive<T>(query: () => Promise<T>, stores: Store[], deps: unknown[]): T | undefined {
   const [value, set] = useState<T>();
+  const [got, setGot] = useState(false);
+  useWaiting(got);
   useEffect(() => {
     let alive = true;
     let turn = 0;
     const run = () => {
       const mine = ++turn;
       void query().then((v) => {
-        if (alive && mine === turn) set(() => v);
+        if (!alive || mine !== turn) return;
+        set(() => v);
+        setGot(true);
       });
     };
     run();
@@ -109,6 +134,23 @@ export async function deleteTrip(id: string) {
   await del('trips', id);
 }
 
+/** Otro viaje igual: mismo plan, sin días ni reservas, para repetirlo o cambiarlo sin tocar el primero. */
+export async function copyTrip(id: string): Promise<string | undefined> {
+  const trip = await get('trips', id);
+  if (!trip) return;
+  const tripId = uid();
+  const at = Date.now();
+  const cover = trip.cover && (await get('blobs', trip.cover));
+  const row: Trip = { ...trip, id: tripId, title: `${trip.title} (copia)`, start: undefined, end: undefined, demo: undefined, cover: undefined, createdAt: at };
+  if (cover) await put('blobs', { id: (row.cover = uid()), blob: cover.blob });
+  const same = <T extends { id: string; tripId: string }>(r: T): T => ({ ...r, id: uid(), tripId });
+  await putAll('items', (await ofTrip('items', id)).map((i) => ({ ...same(i), date: undefined, endDate: undefined, status: 'idea', code: undefined, auto: undefined, createdAt: at + (i.createdAt - trip.createdAt) })));
+  await putAll('checks', (await ofTrip('checks', id)).map((c) => ({ ...same(c), done: false })));
+  await putAll('notes', (await ofTrip('notes', id)).map(same));
+  await put('trips', row);
+  return tripId;
+}
+
 export const DEFAULTS: Settings = {
   id: 'app',
   ready: false,
@@ -120,4 +162,19 @@ export const DEFAULTS: Settings = {
 export const getSettings = async (): Promise<Settings> => ({ ...DEFAULTS, ...(await get('settings', 'app')) });
 export const saveSettings = async (patch: Partial<Settings>) =>
   put('settings', { ...(await getSettings()), ...patch, id: 'app' });
-export const useSettings = () => useLive(getSettings, ['settings'], []);
+
+/* Los ajustes deciden cómo se pinta todo: se tienen a mano desde el principio para que nada salga primero con otro aspecto. */
+let now: Settings | undefined;
+const watchers = new Set<() => void>();
+const reread = () =>
+  getSettings().then((s) => {
+    now = s;
+    watchers.forEach((f) => f());
+  });
+bus.addEventListener('settings', () => void reread());
+export const useSettings = () =>
+  useSyncExternalStore((f) => {
+    watchers.add(f);
+    if (!now) void reread();
+    return () => void watchers.delete(f);
+  }, () => now);

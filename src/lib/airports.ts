@@ -24,6 +24,27 @@ const ALIAS: Record<string, string> = {
   'ciudad del cabo': 'cape town', argel: 'algiers', tunez: 'tunis', dubai: 'dubai', yakarta: 'jakarta', sidney: 'sydney',
 };
 
+/** Cómo se dice en español la ciudad de cada aeropuerto: el listado la trae en inglés o con el pueblo donde está la pista. */
+const SPANISH: Record<string, string> = {
+  algiers: 'Argel', amsterdam: 'Ámsterdam', antwerp: 'Amberes', athens: 'Atenas', beijing: 'Pekín', beirut: 'Beirut', belgrade: 'Belgrado', berlin: 'Berlín',
+  bologna: 'Bolonia', brussels: 'Bruselas', bucharest: 'Bucarest', cairo: 'El Cairo', 'cape town': 'Ciudad del Cabo', copenhagen: 'Copenhague', damascus: 'Damasco',
+  dublin: 'Dublín', 'dusseldorf': 'Düsseldorf', edinburgh: 'Edimburgo', florence: 'Florencia', 'frankfurt am main': 'Fráncfort', geneva: 'Ginebra', genova: 'Génova',
+  genoa: 'Génova', gothenburg: 'Gotemburgo', hamburg: 'Hamburgo', hannover: 'Hannover', havana: 'La Habana', heraklion: 'Heraclión', istanbul: 'Estambul', jakarta: 'Yakarta',
+  jerusalem: 'Jerusalén', krakow: 'Cracovia', leipzig: 'Leipzig', lisbon: 'Lisboa', london: 'Londres', luxembourg: 'Luxemburgo', lyon: 'Lyon', marrakech: 'Marrakech',
+  marrakesh: 'Marrakech', marseille: 'Marsella', 'mexico city': 'Ciudad de México', milan: 'Milán', moscow: 'Moscú', mumbai: 'Bombay', munich: 'Múnich', naples: 'Nápoles',
+  napoli: 'Nápoles', 'new delhi': 'Nueva Delhi', delhi: 'Nueva Delhi', 'new orleans': 'Nueva Orleans', 'new york': 'Nueva York', nice: 'Niza', nuremberg: 'Núremberg',
+  paris: 'París', philadelphia: 'Filadelfia', porto: 'Oporto', prague: 'Praga', reykjavik: 'Reikiavik', rome: 'Roma', 'saint petersburg': 'San Petersburgo',
+  'st. petersburg': 'San Petersburgo', 'san bartolome': 'Lanzarote', seoul: 'Seúl', singapore: 'Singapur', stockholm: 'Estocolmo', strasbourg: 'Estrasburgo', sydney: 'Sídney',
+  thessaloniki: 'Salónica', tokyo: 'Tokio', tunis: 'Túnez', turin: 'Turín', torino: 'Turín', venice: 'Venecia', verona: 'Verona', vienna: 'Viena', warsaw: 'Varsovia',
+  zurich: 'Zúrich', dubai: 'Dubái', bangkok: 'Bangkok', casablanca: 'Casablanca', 'gran canaria island': 'Gran Canaria', 'el matorral': 'Fuerteventura',
+};
+const SPANISH_CODE: Record<string, string> = {
+  BRU: 'Bruselas', CRL: 'Bruselas (Charleroi)', BOD: 'Burdeos', BSL: 'Basilea', MLH: 'Basilea', CGN: 'Colonia', GLA: 'Glasgow', IBZ: 'Ibiza', IST: 'Estambul', SAW: 'Estambul',
+  ISL: 'Estambul', KBP: 'Kiev', LCA: 'Lárnaca', MLA: 'Malta', TLS: 'Toulouse', VRN: 'Verona', TSF: 'Venecia (Treviso)', CIA: 'Roma (Ciampino)', BVA: 'París (Beauvais)',
+  EWR: 'Nueva York (Newark)', PMI: 'Palma', FMO: 'Münster', HHN: 'Fráncfort (Hahn)',
+};
+export const cityName = (a: Pick<Airport, 'code' | 'city'>): string => SPANISH_CODE[a.code] ?? SPANISH[fold(a.city)] ?? a.city;
+
 export const fold = (s: string) =>
   s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 
@@ -42,11 +63,12 @@ export function rank(all: Airport[], text: string, limit = 8): Airport[] {
   const score = (a: Airport) => {
     const city = fold(a.city);
     const name = fold(a.name);
+    const spanish = fold(cityName(a));
     if (a.code.toLowerCase() === q) return 100;
     let s = 0;
     if (alias && city.startsWith(alias)) s = 80;
-    else if (city === q) s = 85;
-    else if (city.startsWith(q)) s = 70;
+    else if (city === q || spanish === q) s = 85;
+    else if (city.startsWith(q) || spanish.startsWith(q)) s = 70;
     else if (alias && name.includes(alias)) s = 55;
     else if (name.includes(q)) s = 50;
     return s && s + (a.large ? 10 : 0);

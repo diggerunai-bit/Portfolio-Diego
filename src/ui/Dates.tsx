@@ -6,7 +6,7 @@ import { cheapestDay, monthPrices, nextMonth, otherDates, type DateQuery, type G
 import { addDays, cap, dayLong, dayShort, daysBetween, eachDay, rangeLabel, today, weekday } from '../lib/dates';
 import { NetError } from '../lib/api';
 import type { Trip, Way } from '../lib/types';
-import { Seg, Sheet } from './base';
+import { Presence, Seg, Sheet } from './base';
 
 type Range = { start?: string; end?: string };
 type Mode = 'flexibles' | 'exactas';
@@ -147,7 +147,7 @@ export function DatesField({ trip, ready, missing, onChange }: { trip: Trip; /**
         </span>
       )}
       {picked && ready && !open && <Cheaper trip={trip} onUse={onChange} />}
-      {open && <DatesSheet trip={trip} ready={ready} missing={missing} onClose={() => setOpen(false)} onChange={(r) => (setPicked(!!r.start), onChange(r))} />}
+      <Presence>{open && <DatesSheet trip={trip} ready={ready} missing={missing} onClose={() => setOpen(false)} onChange={(r) => (setPicked(!!r.start), onChange(r))} />}</Presence>
     </div>
   );
 }
@@ -176,7 +176,8 @@ function DatesSheet({ trip, ready, missing, onClose, onChange }: { trip: Trip; r
     setNights(n);
     if (start) setRange({ start, end: addDays(start, n) });
   };
-  const jump = (n: number) => setMonth((m) => nextMonth(m, n));
+  const [dir, setDir] = useState<'derecha' | 'izquierda'>();
+  const jump = (n: number) => (setDir(n > 0 ? 'derecha' : 'izquierda'), setMonth((m) => nextMonth(m, n)));
   const best = data && !data.partial ? cheapestDay(data, month) : undefined;
   const people = `${trip.travellers === 1 ? 'para 1 persona' : `para ${trip.travellers} personas`}, ${trip.level === 'barato' ? 'lo más barato posible' : `nivel ${LEVEL_LABEL[trip.level].toLowerCase()}`}`;
   const show = (n: number) => money(n, trip.currency, 0);
@@ -247,7 +248,7 @@ function DatesSheet({ trip, ready, missing, onClose, onChange }: { trip: Trip; r
         <button type="button" className="icon-btn" aria-label="Mes anterior" disabled={month <= months[0]!} onClick={() => jump(-1)}>
           <ChevronLeft size={20} />
         </button>
-        <select aria-label="Mes" value={month} onChange={(e) => setMonth(e.target.value)}>
+        <select aria-label="Mes" value={month} onChange={(e) => (setDir(undefined), setMonth(e.target.value))}>
           {months.map((m) => (
             <option key={m} value={m}>
               {cap(monthName(m))}
@@ -258,7 +259,7 @@ function DatesSheet({ trip, ready, missing, onClose, onChange }: { trip: Trip; r
           <ChevronRight size={20} />
         </button>
       </div>
-      <Grid month={month} now={now} start={start} end={end} grade={data?.grade} all={!flexible} onTap={tap} />
+      <Grid key={month} dir={dir} month={month} now={now} start={start} end={end} grade={data?.grade} all={!flexible} onTap={tap} />
 
       {data && (
         <p className="cal-key">
@@ -297,11 +298,11 @@ function DatesSheet({ trip, ready, missing, onClose, onChange }: { trip: Trip; r
   );
 }
 
-function Grid({ month, now, start, end, grade, all, onTap }: Range & { month: string; now: string; grade?: Record<string, Grade>; all: boolean; onTap: (day: string) => void }) {
+function Grid({ month, dir, now, start, end, grade, all, onTap }: Range & { month: string; dir?: string; now: string; grade?: Record<string, Grade>; all: boolean; onTap: (day: string) => void }) {
   const days = eachDay(`${month}-01`, addDays(`${nextMonth(month)}-01`, -1));
   const lead = (new Date(`${days[0]}T00:00:00Z`).getUTCDay() + 6) % 7;
   return (
-    <div className="cal" role="group" aria-label={cap(monthName(month))}>
+    <div className="cal tab-in" data-dir={dir} role="group" aria-label={cap(monthName(month))}>
       {['L', 'M', 'X', 'J', 'V', 'S', 'D'].map((d) => (
         <span key={d} className="cal-dow" aria-hidden>
           {d}
