@@ -558,7 +558,7 @@ const hash = (s: string) => {
   return h >>> 0;
 };
 const TONES = [
-  ['#e3ecf1', '#7d9db0'], ['#e6eee4', '#86a581'], ['#f6e8dc', '#cf9a70'], ['#ece6f2', '#a08dbd'], ['#f7e6e5', '#cf8d88'], ['#f5eed6', '#bfa452'],
+  ['#e1e9fe', '#7e9aec'], ['#ebe2fe', '#a184ea'], ['#dcedfb', '#6da4db'], ['#f2e3fb', '#ba83dd'], ['#e2e3fc', '#8186e4'], ['#d9eef7', '#62a5c8'],
 ];
 
 /** Portada de reserva: curvas de nivel de un mapa inventado, siempre el mismo para cada viaje. */
