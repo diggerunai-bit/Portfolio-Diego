@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from 'react';
 
+import { DESKTOP } from '../lib/device';
+
 declare const __BUILT__: string;
 /** Cuándo se publicó la versión que se está usando. */
 export const BUILT = new Date(__BUILT__);
@@ -41,7 +43,7 @@ export async function checkUpdate(): Promise<'nueva' | 'igual' | 'fallo'> {
 
 /** En el móvil la app casi nunca arranca de cero: se mira también cada vez que se vuelve a ella. */
 export function watchUpdates() {
-  if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return;
+  if (DESKTOP || !import.meta.env.PROD || !('serviceWorker' in navigator)) return;
   const sw = navigator.serviceWorker;
   // Sin una versión anterior al mando, el primer cambio es la propia instalación.
   let had = !!sw.controller;

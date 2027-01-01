@@ -1,3 +1,5 @@
+import { DESKTOP } from '../lib/device';
+
 interface InstallEvent extends Event {
   prompt(): Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
@@ -9,7 +11,7 @@ addEventListener('beforeinstallprompt', (e) => {
 });
 export const canInstall = () => !!event;
 export const isInstalled = () =>
-  matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true;
+  DESKTOP || matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true;
 export async function install() {
   await event?.prompt();
   await event?.userChoice;

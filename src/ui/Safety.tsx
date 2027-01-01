@@ -1,3 +1,4 @@
+import { DEVICE } from '../lib/device';
 import { Component, type ReactNode } from 'react';
 
 /** Si una pantalla falla, se dice y se puede salir de ella. Los datos siguen en el móvil: nunca una página en blanco. */
@@ -12,7 +13,7 @@ export class Safety extends Component<{ children: ReactNode; /** Al cambiar, se 
         <div className="empty" role="alert">
           <span aria-hidden>🧯</span>
           <h3>Algo ha fallado en esta pantalla</h3>
-          <p>Tus viajes siguen guardados en el móvil. Vuelve a abrirla y, si se repite, entra por otra pestaña.</p>
+          <p>Tus viajes siguen guardados en el {DEVICE}. Vuelve a abrirla y, si se repite, entra por otra pestaña.</p>
           <div className="row-btns">
             <button type="button" className="btn primary" onClick={() => location.reload()}>
               Volver a abrir
