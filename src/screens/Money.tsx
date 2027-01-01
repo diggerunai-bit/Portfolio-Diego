@@ -57,7 +57,8 @@ export function MoneyTab({ trip, view, onEditTrip }: { trip: Trip; view: View; o
   return (
     <>
       {view === 'gastos' && (
-        <>
+        <div className="money">
+          <div>
           <div className="money-hero">
             {s.left === undefined ? (
               <>
@@ -107,6 +108,7 @@ export function MoneyTab({ trip, view, onEditTrip }: { trip: Trip; view: View; o
               <MoreHorizontal size={19} />
             </MenuButton>
           </div>
+          </div>
 
           <section className="section">
             <div className="section-head">
@@ -118,7 +120,7 @@ export function MoneyTab({ trip, view, onEditTrip }: { trip: Trip; view: View; o
               ))}
             </div>
           </section>
-        </>
+        </div>
       )}
       {view === 'movimientos' && <History trip={trip} items={data.items} expenses={data.expenses} open={setSheet} />}
       {view === 'cambio' && <Converter base={c} />}

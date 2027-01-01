@@ -2,6 +2,7 @@ import { ArrowLeft } from 'lucide-react';
 import { useState } from 'react';
 import { currencies, currencyName } from '../lib/api';
 import { saveSettings } from '../lib/db';
+import { DEVICE } from '../lib/device';
 import { addDemo } from '../lib/demo';
 import type { Settings, Style } from '../lib/types';
 import { AirportInput, Field, go, toast } from '../ui/base';
@@ -26,7 +27,7 @@ export function Welcome({ settings }: { settings: Settings }) {
       await saveSettings({ ready: true });
       if (id) go(`/viaje/${id}`);
     } catch {
-      toast('No se ha podido guardar. Mira si el móvil tiene espacio libre.');
+      toast(`No se ha podido guardar. Mira si el ${DEVICE} tiene espacio libre.`);
       setBusy(false);
     }
   };

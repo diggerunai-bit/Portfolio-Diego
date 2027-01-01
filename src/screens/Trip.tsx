@@ -4,6 +4,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { destinationPhoto } from '../lib/api';
+import { DESKTOP, useWide } from '../lib/device';
 import { KINDS, KIND_ONE, LEVEL_LABEL, missingNights, money, summarize } from '../lib/budget';
 import { countdown, dayLong, dayShort, eachDay, phase, rangeLabel, today } from '../lib/dates';
 import { copyTrip, del, deleteTrip, get, ofTrip, put, useLive, useSettings } from '../lib/db';
@@ -59,7 +60,7 @@ export function tripMenu(trip: Trip, ask: (s: TripAsk) => void, inside?: Entry[]
           label: 'El plan, como texto', icon: Type, run: () =>
             void ofTrip('items', trip.id).then(async (items) => {
               const text = planText(trip, items);
-              if (navigator.share) await navigator.share({ title: trip.title, text }).catch(() => undefined);
+              if (!DESKTOP && navigator.share) await navigator.share({ title: trip.title, text }).catch(() => undefined);
               else await navigator.clipboard.writeText(text).then(() => toast('Plan copiado'), () => toast('No se pudo copiar'));
             }),
         },
@@ -97,6 +98,7 @@ export function TripScreen({ id, tab: raw }: { id: string; tab?: string }) {
   const trip = useLive(async () => (await get('trips', id)) ?? null, ['trips'], [id]);
   const [ask, setAsk] = useState<TripAsk>();
   const main = useRef<HTMLElement>(null);
+  const wide = useWide();
   const tab: Tab = TABS.find((t) => t === raw) ?? 'plan';
   // El apartado nuevo entra por el lado hacia el que se va.
   const dir = useSide(TABS.indexOf(tab));
@@ -148,9 +150,20 @@ export function TripScreen({ id, tab: raw }: { id: string; tab?: string }) {
       </div>
       <Header trip={trip} onEdit={edit} />
       <TabBar id={trip.id} tab={tab} />
-      <div className="tab-body">
+      <div className="tab-body" data-tab={tab}>
         <div key={tab} className="tab-in" data-dir={dir}>
-          {tab === 'plan' && <PlanTab trip={trip} onEditTrip={edit} />}
+          {tab === 'plan' && (
+            <div className="plan">
+              <div>
+                <PlanTab trip={trip} onEditTrip={edit} />
+              </div>
+              {wide && (
+                <aside className="plan-map" aria-label="Mapa del plan">
+                  <MapTab trip={trip} beside />
+                </aside>
+              )}
+            </div>
+          )}
           {tab === 'preparar' && <PrepareTab trip={trip} onEditTrip={edit} />}
           {(tab === 'gastos' || tab === 'movimientos' || tab === 'cambio') && <MoneyTab trip={trip} view={tab} onEditTrip={edit} />}
           {(tab === 'fotos' || tab === 'album') && <PhotosTab trip={trip} view={tab} />}
