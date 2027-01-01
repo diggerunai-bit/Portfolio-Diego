@@ -2,6 +2,7 @@ import { ArrowLeft, ArrowUp, ChevronRight, Copy, ExternalLink, FileText, Globe, 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { agent, AGENTS, canImprove, canRetry, dropChat, improve, liveChat, newChat, openChat, retry, send, stopChat, undoAction, type Attachment, type Live } from '../lib/agents';
 import { all, get, put, useLive, useSettings } from '../lib/db';
+import { DESKTOP, isWide } from '../lib/device';
 import { claudeUrl, handoffText, suggestion } from '../lib/handoff';
 import { shrink } from '../lib/media';
 import { modelName } from '../lib/models';
@@ -301,7 +302,13 @@ export function ChatScreen({ id, agentId, tripId }: { id?: string; agentId?: Age
               <input type="file" accept="image/*,application/pdf" multiple className="sr" onChange={(e) => { void attach([...(e.target.files ?? [])]); e.target.value = ''; }} />
             </label>
           )}
-          <textarea ref={box} aria-label="Mensaje" rows={1} value={text} placeholder={`Pregunta a ${a.name}`} onChange={(e) => setText(e.target.value)} />
+          <textarea ref={box} aria-label="Mensaje" rows={1} value={text} placeholder={`Pregunta a ${a.name}`} onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              // Con teclado de verdad, Intro envía y Mayús + Intro salta de línea.
+              if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || !isWide()) return;
+              e.preventDefault();
+              void submit();
+            }} />
           {l.busy ? (
             <button type="button" className="icon-btn solid" aria-label="Detener" onClick={() => stopChat(chat.id)}>
               <Square size={16} fill="currentColor" />
@@ -351,7 +358,7 @@ function AskClaude({ agentId, question, tripId, onClose }: { agentId: AgentId; q
           Toca <b>Abrir Claude</b>. La pregunta se copia sola.
         </li>
         <li>
-          Si no aparece escrita, mantén pulsado el cuadro de texto y toca <b>Pegar</b>.
+          {DESKTOP ? <>Si no aparece escrita, haz clic en el cuadro de texto y pulsa <b>Ctrl + V</b>.</> : <>Si no aparece escrita, mantén pulsado el cuadro de texto y toca <b>Pegar</b>.</>}
         </li>
         <li>
           Para gastar menos en esta, toca el nombre del modelo y elige <b>{tip.model}</b> con esfuerzo <b>{tip.effort}</b>.

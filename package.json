@@ -1,7 +1,7 @@
 {
   "name": "bitacora",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "license": "MIT",
   "description": "Bitácora: planifica viajes, guarda fotos y vídeos y pregunta a asistentes de IA. App web instalable.",
   "type": "module",
@@ -9,7 +9,9 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "escritorio": "npm run build && electron .",
+    "instalador": "npm run build && electron-builder --win nsis --publish never"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",
@@ -32,9 +34,46 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
+    "electron": "^45.8.3",
+    "electron-builder": "^26.18.0",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
     "vite-plugin-pwa": "^2.0.0",
     "vitest": "^5.1.2"
+  },
+  "author": "Bitácora",
+  "main": "electron/main.cjs",
+  "build": {
+    "appId": "com.bitacora.viajes",
+    "productName": "Bitácora",
+    "directories": {
+      "output": "instalador"
+    },
+    "files": [
+      "dist/**",
+      "electron/**",
+      "package.json",
+      "!node_modules/**"
+    ],
+    "electronLanguages": [
+      "es",
+      "en-US"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "public/icon-512.png",
+      "executableName": "Bitacora"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "Bitácora",
+      "artifactName": "Instalar-Bitacora-${version}.${ext}",
+      "deleteAppDataOnUninstall": false
+    }
   }
 }

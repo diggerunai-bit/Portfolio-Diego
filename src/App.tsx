@@ -2,6 +2,7 @@ import { Images, Luggage, MessageCircle, Search, Settings as Gear } from 'lucide
 import { useEffect, useLayoutEffect, useState, type CSSProperties } from 'react';
 import { AGENTS } from './lib/agents';
 import { useSettings } from './lib/db';
+import { shell, useWide } from './lib/device';
 import type { Settings } from './lib/types';
 import { dropOldVideos } from './lib/videos';
 import { Agents, ChatScreen } from './screens/Agents';
@@ -14,6 +15,7 @@ import { Welcome } from './screens/Welcome';
 import { Toasts } from './ui/base';
 import { useRoute, type Route } from './ui/nav';
 import { Safety } from './ui/Safety';
+import { SideTop, SideTrips, useShortcuts } from './ui/Side';
 
 function useTheme(s?: Settings) {
   const [dark, setDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches);
@@ -28,6 +30,7 @@ function useTheme(s?: Settings) {
     const root = document.documentElement;
     root.dataset.style = s.style;
     root.dataset.theme = s.style === 'salidas' || s.theme === 'dark' || (s.theme === 'auto' && dark) ? 'dark' : 'light';
+    shell?.theme(root.dataset.theme === 'dark');
     const bg = getComputedStyle(root).getPropertyValue('--bg').trim();
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', bg);
   }, [s, dark]);
@@ -46,7 +49,7 @@ function Screen({ parts: [a = '', b, c], query }: Route) {
   if (a === 'asistentes') return <Agents page={b} query={query} />;
   if (a === 'recuerdos') return <Memories page={b} />;
   if (a === 'ajustes') return <SettingsScreen page={b} query={query} />;
-  return <Trips />;
+  return <Trips query={query} />;
 }
 
 export function App() {
@@ -54,6 +57,8 @@ export function App() {
   useEffect(() => void dropOldVideos(), []);
   const route = useRoute();
   useTheme(settings);
+  useShortcuts();
+  const wide = useWide();
   if (!settings) return null;
   const [a = '', b] = route.parts;
   const chat = (a === 'chat' && !!b) || (a === 'asistentes' && AGENTS.some((x) => x.id === b));
@@ -64,12 +69,13 @@ export function App() {
       {!settings.ready ? (
         <Welcome settings={settings} />
       ) : (
-        <div className="app" data-chat={chat || undefined}>
+        <div className="app" data-route={tab || 'viajes'} data-chat={chat || undefined}>
           <Safety place={route.parts.join('/')}>
             <Screen {...route} />
           </Safety>
-          {!chat && (
+          {(!chat || wide) && (
             <nav className="tabbar" aria-label="Principal" style={{ '--i': Math.max(n, 0) } as CSSProperties}>
+              <SideTop />
               {NAV.map(([path, label, Icon]) => (
                 <a
                   key={path}
@@ -85,6 +91,7 @@ export function App() {
                   <Icon size={22} strokeWidth={tab === path ? 2.2 : 1.8} aria-hidden /> {label}
                 </a>
               ))}
+              <SideTrips current={a === 'viaje' ? b : undefined} />
             </nav>
           )}
         </div>

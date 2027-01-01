@@ -24,7 +24,7 @@ export interface Pin {
   group?: string;
 }
 
-export function MapTab({ trip }: { trip: Trip }) {
+export function MapTab({ trip, beside }: { trip: Trip; /** Junto al plan: solo el mapa, porque la lista ya está al lado. */ beside?: boolean }) {
   const data = useLive(async () => ({ items: await ofTrip('items', trip.id), media: await ofTrip('media', trip.id) }), ['items', 'media'], [trip.id]);
   const [photos, setPhotos] = useState(true);
   const [busy, setBusy] = useState('');
@@ -78,12 +78,12 @@ export function MapTab({ trip }: { trip: Trip }) {
           </button>
         )}
       </div>}
-      {placed.length === 0 && geo.length === 0 && (
+      {!beside && placed.length === 0 && geo.length === 0 && (
         <Empty emoji="📍" title="Nada en el mapa todavía">
           <p>Aparecerán los sitios del plan que tengan lugar y las fotos hechas con la ubicación activada.</p>
         </Empty>
       )}
-      {placed.length > 0 && (
+      {!beside && placed.length > 0 && (
         <div className="rows cards" style={{ marginTop: 16 }}>
           {placed.map((i, n) => (
             <a key={i.id} className="row" href={mapsRoute(i.lat!, i.lon!)} target="_blank" rel="noopener noreferrer" aria-label={`Cómo llegar a ${i.title}`}>

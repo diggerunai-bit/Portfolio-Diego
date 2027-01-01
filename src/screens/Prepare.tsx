@@ -8,6 +8,7 @@ import { cityOf, drivingRoute, rome2rio, sharedRide, tiktokQuery, tiktokUrl, you
 import { hikeText, hikeTitle } from '../lib/outdoors';
 import { otherDates, worthMoving } from '../lib/calendar';
 import { bookHotel } from '../lib/hotels';
+import { earlyStarts } from '../lib/prices';
 import { TIP, tourCost } from '../lib/tours';
 import type { Flight, Hike, Hop, Item, Kind, Leg, Ride, Search, Sight, Stay, Step, StepId, Tour, Trip, Way } from '../lib/types';
 import { reloadVideos } from '../lib/videos';
@@ -185,7 +186,7 @@ export function PrepareTab({ trip, onEditTrip }: { trip: Trip; onEditTrip: () =>
       )}
 
       {s && !run && (
-        <>
+        <div className="results">
           <Totals trip={trip} items={items} expenses={expenses} />
           {trip.level === 'barato' && !stale && <Nearby trip={trip} s={s} items={items} />}
           <Part trip={trip} kind="vuelo" match={(i) => i.kind === 'vuelo' || !!i.leg || (i.kind === 'transporte' && !i.hop && i.date === trip.start)} title="Cómo llegar" step={s.steps.vuelo} items={items} view="vuelos" dear={s.way || !s.flights.length && !s.rides?.length ? undefined : onEditTrip}>
@@ -225,7 +226,7 @@ export function PrepareTab({ trip, onEditTrip }: { trip: Trip; onEditTrip: () =>
           <p className="muted small" style={{ marginTop: 16 }}>
             Precios de Kiwi.com, lastminute.com y trivago. Cambian a menudo: confírmalos antes de pagar. Bitácora no reserva ni cobra. Las horas de las visitas son orientativas.
           </p>
-        </>
+        </div>
       )}
     </>
   );
@@ -334,7 +335,7 @@ function Part({ trip, kind, match, title, step, items, view, dear, children }: {
   const own = here.find((i) => !i.auto);
   const offers = here.some((i) => i.auto);
   return (
-    <section className="section" aria-label={title}>
+    <section className="section part" aria-label={title}>
       <div className="section-head">
         <h2>{title}</h2>
         {own && !offers && <span className={`tag${own.status === 'reservado' ? ' good' : ''}`}>{own.status === 'reservado' ? 'Reservado' : 'En tu plan'}</span>}
@@ -908,6 +909,7 @@ function FlightRow({ f, trip, main, over, onPick }: { f: Flight; trip: Trip; mai
             {legMore(l)}
           </small>
         ))}
+        {earlyStarts(f).map((t) => <small key={t} className="warned">{t}</small>)}
         {f.apart
           ? <small>Dos billetes sueltos: ida {money(goPart(f) * f.rate, trip.currency, 0)} en {f.apart.first} y vuelta {money(f.apart.price * f.apart.rate, trip.currency, 0)} en {f.apart.seller}</small>
           : !main && f.seller && <small>En {f.seller}</small>}

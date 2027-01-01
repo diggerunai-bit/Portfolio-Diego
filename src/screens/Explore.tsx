@@ -1,6 +1,7 @@
 import { ArrowUpRight, BedDouble, BusFront, ChevronDown, ChevronRight, FileCheck, LocateFixed, Mountain, Plane, Plus, Sparkles, Ticket, TramFront, UtensilsCrossed, type LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { airport, cityName, nearestAirport } from '../lib/airports';
+import { DESKTOP } from '../lib/device';
 import { LEVELS, LEVEL_LABEL, levelText, money, nightlyCap } from '../lib/budget';
 import { dayLong, rangeLabel, today } from '../lib/dates';
 import { all, useLive, useSettings } from '../lib/db';
@@ -76,6 +77,8 @@ export function Explore({ query }: { query: URLSearchParams }) {
   const [saving, setSaving] = useState(false);
   const [typing, setTyping] = useState(false);
   const chips = useRef<HTMLDivElement>(null);
+  /** El destino que se ha puesto solo al elegir el aeropuerto: si se cambia de aeropuerto, cambia con él. */
+  const auto = useRef<string>(undefined);
   const wanted = query.get('viaje');
   const wantedView = query.get('ver');
 
@@ -178,6 +181,7 @@ export function Explore({ query }: { query: URLSearchParams }) {
         )}
       </header>
 
+      <div className="finder">
       <div className="search-box">
         <button type="button" className="search-head" aria-expanded={open} onClick={() => setOpen(!open)}>
           <span className="emoji" aria-hidden>
@@ -208,7 +212,11 @@ export function Explore({ query }: { query: URLSearchParams }) {
                 <AirportInput code={origin} onChange={(a) => up({ origin: a?.code })} />
               </Field>
               <Field label="Llegas a">
-                <AirportInput code={form.dest} onChange={(a) => up({ dest: a?.code })} />
+                <AirportInput code={form.dest} onChange={(a) => {
+                  if (!a || (form.to.trim() && form.to !== auto.current)) return up({ dest: a?.code });
+                  auto.current = cityName(a).replace(/ \(.*\)$/, '');
+                  up({ dest: a.code, to: auto.current, lat: a.lat, lon: a.lon });
+                }} />
               </Field>
               <Field label="Ida">
                 <input type="date" value={form.start ?? ''} onChange={(e) => up({ start: e.target.value || undefined, end: form.end && e.target.value > form.end ? undefined : form.end })} />
@@ -218,7 +226,7 @@ export function Explore({ query }: { query: URLSearchParams }) {
               </Field>
             </div>
             <Stepper label="Viajeros" value={form.adults} onChange={(adults) => up({ adults })} />
-            {!trip && 'geolocation' in navigator && (
+            {!trip && !DESKTOP && 'geolocation' in navigator && (
               <button type="button" className="btn quiet" style={{ justifySelf: 'start' }} onClick={near}>
                 <LocateFixed size={17} /> Ver qué hay cerca de mí
               </button>
@@ -227,6 +235,7 @@ export function Explore({ query }: { query: URLSearchParams }) {
         </Slide>
       </div>
 
+      <div className="finder-r">
       <div className="chips" role="tablist" aria-label="Qué buscar" ref={chips}>
         {VIEWS.map(([v, label, Icon]) => (
           <button key={v} type="button" role="tab" className="chip" aria-selected={v === view} onClick={() => setView(v)}>
@@ -296,6 +305,8 @@ export function Explore({ query }: { query: URLSearchParams }) {
           )}
         </div>
       )}
+      </div>
+      </div>
       <Presence>
         {typing && (
           <Sheet

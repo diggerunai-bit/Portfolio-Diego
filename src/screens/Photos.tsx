@@ -2,6 +2,7 @@ import { ChevronLeft, ChevronRight, ImagePlus, Images, MoreHorizontal, Play, Sha
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { dayLong, eachDay, today } from '../lib/dates';
 import { del, get, ofTrip, put, useLive } from '../lib/db';
+import { DESKTOP, DEVICE } from '../lib/device';
 import { addMedia, setCover, shareFile, useBlobUrl } from '../lib/media';
 import type { Media, Trip } from '../lib/types';
 import { Confirm, Empty, MenuButton, Pic, Presence, Sheet, toast } from '../ui/base';
@@ -50,7 +51,7 @@ export function PhotosTab({ trip, view }: { trip: Trip; view: 'fotos' | 'album' 
       setProgress({ done: i + 1, total: files.length });
     }
     setProgress(undefined);
-    if (full) toast('No queda espacio en el móvil para guardar más');
+    if (full) toast(`No queda espacio en el ${DEVICE} para guardar más`);
     else if (failed) toast(failed === 1 ? 'Un archivo no se pudo leer' : `${failed} archivos no se pudieron leer`);
     else {
       const video = files.length === 1 && files[0]!.type.startsWith('video/');
@@ -103,7 +104,7 @@ export function PhotosTab({ trip, view }: { trip: Trip; view: 'fotos' | 'album' 
       )}
       {empty && !progress && (
         <Empty emoji="📷" title="Aún no hay fotos">
-          <p>Se guardan en este móvil, en orden y por días. No se suben a ningún sitio.</p>
+          <p>Se guardan en este {DEVICE}, en orden y por días. No se suben a ningún sitio.</p>
           <div className="row-btns">{adder('Añadir fotos o vídeos', 'btn primary')}</div>
         </Empty>
       )}
@@ -297,7 +298,7 @@ export function Viewer({ media, start, trip, onClose }: { media: Media[]; start:
         {asking && (
           <Confirm
             title={m.type === 'video' ? '¿Eliminar este vídeo?' : '¿Eliminar esta foto?'}
-            text="Se borrará de Bitácora. Si también está en la galería del móvil, allí se queda."
+            text={`Se borrará de Bitácora. ${DESKTOP ? 'El archivo original no se toca.' : 'Si también está en la galería del móvil, allí se queda.'}`}
             action="Eliminar"
             onClose={() => setAsking(false)}
             onYes={() => {

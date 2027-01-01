@@ -18,6 +18,7 @@ export function Memories({ page }: { page?: string }) {
   const side = useSide(view === 'mapa' ? 1 : 0);
   if (!data) return null;
   const trips = [...data.trips].sort(sortTrips).reverse();
+  const now = trips.filter((t) => phase(t.start, t.end) === 'encurso').length;
   const been = trips.filter((t) => ['pasado', 'encurso'].includes(phase(t.start, t.end)));
   const pins: Pin[] = trips
     .filter((t) => t.lat !== undefined && t.lon !== undefined)
@@ -37,7 +38,7 @@ export function Memories({ page }: { page?: string }) {
       />
       {data.trips.length > 0 && (
         <p className="muted small" style={{ margin: '14px 2px 0' }}>
-          {[plural(been.length, 'viaje hecho', 'viajes hechos'), photos > 0 && plural(photos, 'foto', 'fotos'), data.media.length > photos && plural(data.media.length - photos, 'vídeo', 'vídeos')].filter(Boolean).join(' · ')}
+          {[(been.length > now || !now) && plural(been.length - now, 'viaje hecho', 'viajes hechos'), now > 0 && `${now} en curso`, photos > 0 && plural(photos, 'foto', 'fotos'), data.media.length > photos && plural(data.media.length - photos, 'vídeo', 'vídeos')].filter(Boolean).join(' · ')}
         </p>
       )}
       <div key={view} className="tab-in" data-dir={side}>

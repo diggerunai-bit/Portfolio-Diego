@@ -8,6 +8,7 @@ import { createPortal } from 'react-dom';
 import { applyUpdate, laterUpdate, useUpdate } from './update';
 import { searchCities, type Place } from '../lib/api';
 import { airport, cityName, searchAirports, type Airport } from '../lib/airports';
+import { isWide } from '../lib/device';
 import { parseNumber } from '../lib/budget';
 import { useStoredUrl } from '../lib/media';
 import type { Kind, Trip } from '../lib/types';
@@ -83,7 +84,7 @@ export function Sheet({ title, onClose, children, footer, menu }: { title: strin
           onPointerDown={(e) => {
             // Lo que se toca en el menú de la cabecera también llega aquí, aunque no esté dentro de ella.
             const on = e.target as HTMLElement;
-            if (!e.isPrimary || !e.currentTarget.contains(on) || on.closest('button, a')) return;
+            if (!e.isPrimary || !e.currentTarget.contains(on) || on.closest('button, a') || isWide()) return;
             e.currentTarget.setPointerCapture(e.pointerId);
             drag.current = { y: e.clientY, at: e.timeStamp, dy: 0, v: 0 };
             body.current!.style.transition = '';
@@ -462,7 +463,7 @@ export function AirportInput({ code, onChange, ...rest }: { code?: string; onCha
   useEffect(right, [code]);
   return (
     <Suggest
-      placeholder="Ciudad o código"
+      placeholder="Ciudad"
       {...rest}
       text={text}
       setText={(s) => {
