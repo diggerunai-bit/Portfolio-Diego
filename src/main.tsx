@@ -1,5 +1,6 @@
 import '@fontsource-variable/inter';
 import './styles.css';
+import './desktop.css';
 import { createRoot } from 'react-dom/client';
 import { z } from 'zod';
 import { App } from './App';

@@ -1,0 +1,141 @@
+/* Versión de ordenador. En el móvil nada de esto cuenta, salvo esconder lo que es solo de la barra lateral. */
+.side-top, .side-trips { display: none; }
+
+@media (min-width: 900px) {
+  :root { --side: 248px; --top: 56px; --dock: 18px; --gutter: 36px; --wide: 1160px; }
+  html { scrollbar-gutter: stable; scrollbar-color: var(--press) transparent; }
+  /* Con una ventana abierta el hueco de la barra se cubre, y lo de debajo no se mueve. */
+  html.locked { scrollbar-gutter: auto; }
+  html.locked .app { padding-right: 15px; }
+  body { font-size: 15px; }
+
+  .app { max-width: none; margin: 0; padding: 0 0 32px var(--side); }
+  .screen { max-width: calc(var(--wide) + 2 * var(--gutter)); margin: 0 auto; padding: 32px var(--gutter) 40px; }
+  .app[data-route='ajustes'] .screen { max-width: 780px; }
+  .screen-head { margin-bottom: 24px; }
+  .screen > .subnav { width: fit-content; min-width: 340px; }
+  .page { padding-top: 0; }
+  .page-head { margin-inline: -12px; }
+
+  /* ---------- Barra lateral ---------- */
+  .tabbar {
+    inset: 0 auto 0 0; translate: none; width: var(--side); padding: 20px 14px; border-radius: 0; box-shadow: inset -1px 0 0 var(--line); background: var(--soft); backdrop-filter: none;
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .tabbar::before { display: none; }
+  .tabbar a {
+    flex: none; min-height: 42px; display: flex; align-items: center; justify-content: flex-start; gap: 12px; padding: 0 12px; border-radius: 10px; font-size: 14.5px;
+    transition: background-color var(--fast), color var(--fast);
+  }
+  .tabbar a svg { width: 19px; height: 19px; }
+  .tabbar a[aria-current] { background: var(--press); font-weight: 600; }
+  .side-top { display: grid; gap: 18px; margin-bottom: 18px; }
+  .side-brand { display: flex; align-items: center; gap: 10px; padding: 0 10px; font-size: 18px; font-weight: 700; letter-spacing: -0.02em; }
+  .side-brand img { border-radius: 7px; }
+  .side-top .btn { min-height: 42px; }
+  .side-trips { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 2px; margin: 16px -14px 0; padding: 16px 14px 0; border-top: 1px solid var(--line); overflow-y: auto; scrollbar-width: thin; }
+  .side-label { padding: 0 12px 6px; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
+  .side-trips button { flex: none; display: flex; align-items: center; gap: 11px; padding: 7px 12px; border-radius: 10px; font-size: 18px; transition: background-color var(--fast); }
+  .side-trips button[aria-current] { background: var(--press); }
+  .side-name { min-width: 0; line-height: 1.3; }
+  .side-name :is(b, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .side-name b { font-size: 14px; font-weight: 550; }
+  .side-name small { font-size: 12.5px; color: var(--ink-2); }
+
+  /* ---------- Viajes ---------- */
+  [data-style='portada'] .trips { grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 24px; }
+  [data-style='portada'] .trip-card.first .pic { aspect-ratio: auto; height: clamp(260px, 42vh, 400px); }
+  [data-style='portada'] .trip-card.first .what { padding: 72px 28px 26px; }
+  [data-style='portada'] .trip-card.first b { font-size: 38px; }
+
+  /* ---------- Un viaje ---------- */
+  .trip { --in: max(var(--gutter), calc((100% - var(--wide)) / 2)); }
+  .trip-bar { padding-inline: 20px; }
+  :is(.trip-title, .stats, .trip-tabs, .sub, .tab-body, [data-style='salidas'] .route) { padding-inline: var(--in); }
+  [data-style='portada'] .trip-head .pic { height: clamp(220px, 34vh, 320px); }
+  [data-style='portada'] .trip-title h1 { font-size: 44px; }
+  .stats { padding-block: 18px 6px; }
+  .stats b { font-size: 17px; }
+  .stats button + button { padding-left: 22px; }
+  .props, .board { margin-inline: var(--in); }
+  .props { grid-template-columns: 1fr 1fr; }
+  [data-style='pagina'] .trip-emoji { margin-left: var(--in); }
+  .trip-tabs { --tab: 16px; justify-content: flex-start; gap: 4px; }
+  .trip-tabs::before { content: ''; order: -1; width: 0; margin-left: -20px; }
+  .trip-tabs a { font-size: 15px; }
+  .sub .seg { width: fit-content; min-width: 340px; }
+  .tab-body { min-height: calc(100vh - 180px); padding-bottom: 40px; overflow-x: visible; }
+  .tab-body:is([data-tab='maleta'], [data-tab='notas'], [data-tab='documentos'], [data-tab='guia'], [data-tab='movimientos'], [data-tab='cambio']) > .tab-in { max-width: 780px; }
+  .tab-in > .form { max-width: 640px; }
+  .tab-in > .form + .btn.wide { width: auto; min-width: 240px; }
+
+  /* El plan a la izquierda y su mapa siempre a la vista. */
+  .plan { display: grid; grid-template-columns: minmax(0, 1fr) minmax(270px, 42%); gap: clamp(22px, 3vw, 36px); align-items: start; }
+  .plan-map { position: sticky; top: calc(var(--top) + 66px); }
+  .plan-map .map { height: calc(100vh - var(--top) - 150px); min-height: 320px; }
+  .tab-body[data-tab='mapa'] .map { height: 62vh; }
+
+  /* Lo encontrado: cómo llegar y dónde dormir, uno junto al otro. */
+  .results { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 32px; align-items: start; }
+  .results > * { grid-column: 1 / -1; min-width: 0; }
+  .results > .part { grid-column: auto; }
+  .money { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 56px; align-items: start; }
+  .money > .section { margin-top: 0; }
+  .money-hero strong { font-size: 48px; }
+
+  .grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+  .app[data-route='recuerdos'] .map { height: 60vh; }
+
+  /* ---------- Buscar ---------- */
+  .finder { display: grid; grid-template-columns: minmax(340px, 400px) minmax(0, 1fr); gap: 36px; align-items: start; }
+  .finder > .search-box { position: sticky; top: 24px; }
+  .finder .chips { flex-wrap: wrap; overflow: visible; margin: 0; padding: 0; }
+  .app[data-route='asistentes'] .rows.cards:has(> a) { grid-template-columns: 1fr 1fr; gap: 12px; background: none; border-radius: 0; overflow: visible; }
+  .app[data-route='asistentes'] .rows.cards > a { background: var(--soft); border-radius: var(--r-lg); padding: 18px; }
+
+  /* ---------- Conversación ---------- */
+  .chat { height: 100vh; }
+  .app[data-chat] { padding-bottom: 0; }
+  .chat-head { padding-inline: 16px; }
+  .chat-log { padding: 28px max(28px, calc((100% - 780px) / 2)); }
+  .composer { padding: 10px max(28px, calc((100% - 780px) / 2)) 22px; }
+  .hello { width: 100%; }
+  .starters { grid-template-columns: 1fr 1fr; }
+  .app[data-chat] + .toasts { bottom: 96px; }
+
+  /* ---------- Ventanas: salen en el centro, no desde abajo ---------- */
+  .sheet { max-width: 640px; align-items: center; overflow: visible; }
+  .sheet-body, [data-style='salidas'] .sheet-body { max-height: calc(100vh - 64px); border-radius: var(--r-lg); box-shadow: var(--float); animation: window-in 0.22s var(--ease) backwards; }
+  @keyframes window-in { from { opacity: 0; transform: translateY(8px) scale(0.97); } }
+  @keyframes window-out { to { opacity: 0; transform: scale(0.98); } }
+  .sheet.leaving .sheet-body { animation: window-out 0.15s var(--ease) forwards; }
+  .sheet-head { padding: 20px 18px 10px 24px; }
+  .sheet-head::before { display: none; }
+  .sheet-scroll { padding-inline: 24px; scrollbar-width: thin; }
+  .sheet-foot { justify-content: flex-end; padding: 14px 24px; }
+  .sheet-foot .btn { flex: 0 1 auto; min-width: 130px; padding-inline: 20px; }
+  ::view-transition-old(hoja) { animation: window-out 0.15s var(--ease) both; }
+  .toasts { left: var(--side); bottom: 24px; }
+
+  /* En una ventana grande, deslizar la pantalla entera marea: se funde. */
+  [data-move]::view-transition-old(root) { animation: fade-out 0.1s both; z-index: auto; }
+  [data-move]::view-transition-new(root) { animation: fade 0.18s both; }
+  .pop-panel :is(button, a, label) { min-height: 40px; font-size: 14.5px; }
+}
+
+/* ---------- Ratón ---------- */
+@media (min-width: 900px) and (hover: hover) and (pointer: fine) {
+  .tabbar a:not([aria-current]):hover, .side-trips button:not([aria-current]):hover { background: color-mix(in srgb, var(--press) 55%, transparent); color: var(--ink); }
+  :is(a, button, label).row:hover, .item:hover, .hint:not(:disabled):hover, .starters button:hover, .new:hover, .props > button:hover { background-color: color-mix(in srgb, var(--press) 60%, transparent); }
+  .app[data-route='asistentes'] .rows.cards > a:hover { background-color: var(--press); }
+  .icon-btn:not(.solid, :disabled):hover, .btn:not(.primary, .danger, :disabled):hover, .pill:hover, .chip:not([aria-selected='true'], [aria-pressed='true'], [aria-checked='true']):hover { background-color: var(--press); }
+  .btn.primary:not(:disabled):hover, .icon-btn.solid:not(:disabled):hover { filter: brightness(1.1); }
+  .trip-tabs a:hover, .seg > *:hover { color: var(--ink); }
+  .suggest-list button:hover { background: var(--soft); }
+  .cal-day:not(.edge, :disabled):hover { box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .way:not([aria-checked='true'], :disabled):hover { background: var(--press); }
+  [data-style='portada'] .trip-card .pic::after { content: ''; position: absolute; inset: 0; background: #fff; opacity: 0; transition: opacity var(--fast); }
+  [data-style='portada'] .trip-card > a:hover .pic::after { opacity: 0.08; }
+  .shot img { transition: opacity 0.35s var(--ease), filter var(--fast); }
+  .shot:hover img { filter: brightness(1.08); }
+}
