@@ -235,6 +235,16 @@ export function cheapest(list: Flight[]): Flight[] {
 /** Cuánto se está dispuesto a pagar de más, en proporción al más barato, por llegar antes y a buenas horas. */
 const COMFORT: Record<Level, number> = { barato: 0, mochilero: 0.12, medio: 0.35, comodo: 0.7, lujo: 1 };
 const awkward = (l: Leg) => (l.dep.slice(11) < '07:00' ? 1 : 0) + (l.arr.slice(11) >= '23:00' || l.arr.slice(11) < '06:00' ? 1 : 0);
+/** Salidas tan pronto que hay que ir al aeropuerto de noche. Se dicen, porque el precio solo no lo cuenta. */
+export function earlyStarts(f: Flight): string[] {
+  const two = (n: number) => String(n).padStart(2, '0');
+  return ([['ida', f.out], ['vuelta', f.back]] as const).flatMap(([name, l]) => {
+    const at = l?.dep.slice(11, 16);
+    if (!at || at >= '07:00') return [];
+    const there = (+at.slice(0, 2) * 60 + +at.slice(3) + 22 * 60) % 1440;
+    return [`La ${name} sale a las ${at}: hay que estar en el aeropuerto sobre las ${two(Math.floor(there / 60))}:${two(there % 60)}${there > 1200 ? ' del día anterior' : ''}.`];
+  });
+}
 const minutes = (f: Flight) => f.out.minutes + (f.back?.minutes ?? 0);
 
 export function rankFlights(list: Flight[], level: Level, cap?: number): Flight[] {
