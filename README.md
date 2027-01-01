@@ -67,6 +67,10 @@ Los servicios externos reciben solo lo necesario para responder: el nombre o las
 - Vuelos y alojamiento salen de los servicios públicos que [Kiwi.com](https://mcp.kiwi.com), [lastminute.com](https://technology.lastminute.com/mcp) y [trivago](https://mcp.trivago.com) ofrecen para asistentes de IA, y las actividades, del de [GuruWalk](https://ai.guruwalk.com/docs/walkers). Podrían cambiar o dejar de funcionar, y las condiciones de Kiwi.com no permiten el uso comercial, igual que [Transitous](https://transitous.org/api/): esta app es para uso personal.
 - No sincroniza entre móviles. Para pasar los datos se usa la copia de seguridad.
 
+## Versión de ordenador
+
+La misma app, con barra lateral, el mapa junto al plan y atajos (Ctrl + 1…5 cambia de apartado, Ctrl + N crea un viaje). `npm run instalador` deja el instalador de Windows en `instalador/`, y `npm run escritorio` la abre sin instalar. La ventana está en `electron/` y lo que cambia en pantallas anchas, en `src/desktop.css`. Los viajes no se comparten con el móvil: se pasan con una copia desde Ajustes.
+
 ## Desarrollo
 
 ```bash
