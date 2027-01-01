@@ -1,6 +1,7 @@
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
 import { useEffect, useRef } from 'react';
+import { isWide } from '../lib/device';
 import { mapsRoute } from '../lib/links';
 import type { Pin } from '../screens/MapTab';
 
@@ -15,7 +16,7 @@ export default function MapView({ pins, center, lines = false, zoom = 13 }: { pi
   const map = useRef<L.Map>(undefined);
   const layer = useRef<L.LayerGroup>(undefined);
   useEffect(() => {
-    const m = L.map(box.current!, { zoomControl: true, scrollWheelZoom: false });
+    const m = L.map(box.current!, { zoomControl: true, scrollWheelZoom: isWide() });
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
       attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
