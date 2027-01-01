@@ -1,5 +1,5 @@
 import { MoreHorizontal, Plus } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { nearestAirport } from '../lib/airports';
 import { currencies, currencyName, destinationPhoto, type Place } from '../lib/api';
 import { LEVELS, LEVEL_LABEL } from '../lib/budget';
@@ -43,9 +43,15 @@ function Card({ trip, first }: { trip: Trip; first?: boolean }) {
   );
 }
 
-export function Trips() {
+export function Trips({ query }: { query: URLSearchParams }) {
   const trips = useLive(() => all('trips'), ['trips'], []);
   const [creating, setCreating] = useState(false);
+  const wanted = query.has('nuevo');
+  useEffect(() => {
+    if (!wanted) return;
+    setCreating(true);
+    go('/', true);
+  }, [wanted]);
   if (!trips) return null;
   const by = (p: ReturnType<typeof phase>[]) => trips.filter((t) => p.includes(phase(t.start, t.end))).sort(sortTrips);
   const now = by(['encurso', 'futuro']);

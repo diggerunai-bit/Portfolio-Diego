@@ -1,6 +1,7 @@
 import { Check as CheckMark, CheckCheck, ChevronRight, CopyPlus, File as FileIcon, FilePlus, FileText, Image as ImageIcon, MoreHorizontal, Pencil, Plus, RotateCcw, Share2, Trash2, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { del, get, ofTrip, put, putAll, uid, useLive } from '../lib/db';
+import { DESKTOP, DEVICE } from '../lib/device';
 import { bytes, ownCopy, shareFile, useStoredUrl } from '../lib/media';
 import { packingTemplates } from '../lib/packing';
 import type { Check, Doc, Note, Trip } from '../lib/types';
@@ -243,7 +244,7 @@ function NoteSheet({ trip, note, onClose }: { trip: Trip; note?: Note; onClose: 
 }
 
 const shareText = (title: string, text: string) => {
-  if (navigator.share) void navigator.share({ title, text }).catch(() => undefined);
+  if (!DESKTOP && navigator.share) void navigator.share({ title, text }).catch(() => undefined);
   else void navigator.clipboard.writeText(text).then(() => toast('Copiada'), () => toast('No se pudo copiar'));
 };
 
@@ -263,7 +264,7 @@ export function DocsTab({ trip }: { trip: Trip }) {
       }
       toast(files.length === 1 ? 'Documento guardado' : `${files.length} documentos guardados`);
     } catch {
-      toast('No se ha podido guardar. Comprueba el espacio libre del móvil.');
+      toast(`No se ha podido guardar. Comprueba el espacio libre del ${DEVICE}.`);
     }
   };
   const input = (cls: string) => (
@@ -356,7 +357,7 @@ function DocSheet({ doc, onClose }: { doc: Doc; onClose: () => void }) {
       ) : image && url ? (
         <img src={url} alt={doc.name} className="doc-pic" />
       ) : (
-        <p className="muted">{bytes(doc.size)} · Guardado en este móvil</p>
+        <p className="muted">{bytes(doc.size)} · Guardado en este {DEVICE}</p>
       )}
     </Sheet>
   );

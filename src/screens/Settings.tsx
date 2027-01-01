@@ -5,6 +5,7 @@ import { MODELS } from '../lib/models';
 import { currencies, currencyName } from '../lib/api';
 import { exportBackup, importBackup } from '../lib/backup';
 import { today } from '../lib/dates';
+import { DESKTOP, DEVICE, shell } from '../lib/device';
 import { all, saveSettings, useSettings } from '../lib/db';
 import { addDemo } from '../lib/demo';
 import { bytes, shareFile } from '../lib/media';
@@ -307,7 +308,7 @@ function SecretTitle({ text }: { text?: string }) {
           {mode === 'ver' ? (
             <p className="secret">{text}</p>
           ) : (
-            <Field label="Tu frase" hint="Solo se guarda en este móvil. Déjalo vacío para borrarla.">
+            <Field label="Tu frase" hint={`Solo se guarda en este ${DEVICE}. Déjalo vacío para borrarla.`}>
               <textarea value={draft} rows={3} maxLength={500} onChange={(e) => setDraft(e.target.value)} />
             </Field>
           )}
@@ -353,7 +354,7 @@ function KeyForm({ saved }: { saved?: string }) {
     return (
       <div className="card">
         <p>
-          Conectada con la clave que acaba en <b className="num">{saved.slice(-4)}</b>. Se guarda solo en este móvil y no sale en las copias de seguridad.
+          Conectada con la clave que acaba en <b className="num">{saved.slice(-4)}</b>. Se guarda solo en este {DEVICE} y no sale en las copias de seguridad.
         </p>
         <div className="row-btns">
           <button
@@ -453,7 +454,7 @@ function YoutubeForm({ saved }: { saved?: string }) {
     return (
       <div className="card">
         <p>
-          Conectado con la clave que acaba en <b className="num">{saved.slice(-4)}</b>. Se guarda solo en este móvil y no sale en las copias de seguridad.
+          Conectado con la clave que acaba en <b className="num">{saved.slice(-4)}</b>. Se guarda solo en este {DEVICE} y no sale en las copias de seguridad.
         </p>
         <div className="row-btns">
           <button type="button" className="btn sm" onClick={() => void saveSettings({ youtubeKey: undefined })}>
@@ -551,7 +552,7 @@ function Data() {
   const used = info && info.quota > 0 ? Math.min(1, info.usage / info.quota) : 0;
   return (
     <>
-      <p className="muted">Todo se guarda en este móvil, sin cuenta ni nube. Si pierdes el móvil o desinstalas la app, se pierde: haz una copia de vez en cuando.</p>
+      <p className="muted">Todo se guarda en este {DEVICE}, sin cuenta ni nube. {DESKTOP ? 'Si se estropea, se pierde' : 'Si pierdes el móvil o desinstalas la app, se pierde'}: haz una copia de vez en cuando.{DESKTOP && ' Para traer los viajes del móvil, haz allí una copia en Ajustes, pásala a este ordenador y restáurala aquí.'}</p>
       {info && info.usage > 0 && (
         <div className="card" style={{ marginTop: 18 }}>
           <p>
@@ -561,7 +562,7 @@ function Data() {
           <div className="bar">
             <i style={{ width: `${Math.max(1.5, used * 100)}%` }} />
           </div>
-          {!info.safe && (
+          {!info.safe && !DESKTOP && (
             <button
               type="button"
               className="btn sm"
@@ -657,6 +658,15 @@ function Version() {
   const [said, setSaid] = useState<Awaited<ReturnType<typeof checkUpdate>> | 'mirando'>();
   const fresh = useUpdate();
   const there = fresh || said === 'nueva';
+  if (DESKTOP)
+    return (
+      <div className="card">
+        <p>
+          Tienes la <b>{shell?.version}</b>, del {BUILT.toLocaleString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' })}.
+        </p>
+        <p className="muted">La versión de ordenador no se actualiza sola: se instala la nueva encima y tus viajes se conservan.</p>
+      </div>
+    );
   return (
     <div className="card">
       <p>
