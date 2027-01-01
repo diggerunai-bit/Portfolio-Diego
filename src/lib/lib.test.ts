@@ -17,7 +17,7 @@ import { climb, effort, hikeText, isWild, pickHikes, sample, trace } from './out
 import { airlineName } from './airlines';
 import { gradeOf, monthPrices, nextMonth, weeksOf, worthMoving } from './calendar';
 import { bookHotel, pickRoom, share } from './hotels';
-import { amount, apart, cheapest, commute, findCheapest, findFlights, findStays, rankFlights, rankStays, readLastminute, readStays, settled, varied, type StayMemo } from './prices';
+import { amount, apart, cheapest, commute, earlyStarts, findCheapest, findFlights, findStays, rankFlights, rankStays, readLastminute, readStays, settled, varied, type StayMemo } from './prices';
 import { readReply } from './mcp';
 import { findVideos, readVideos, testYoutube } from './videos';
 import { cleanTitle, confirmTours, findTours, fits, pickTours, readDates, shortlist, sureOnly, themeOf, tourCost, tourLink, type TourDay } from './tours';
@@ -252,6 +252,11 @@ describe('búsqueda automática', () => {
     expect(rankFlights(list, 'lujo')[0]!.id).toBe('bueno');
     expect(rankFlights([flight('caro', 150), flight('largo', 100, { minutes: 200 })], 'lujo')[0]!.id).toBe('caro');
     expect(rankFlights([flight('caro', 150), flight('largo', 100, { minutes: 200 })], 'lujo', 100)[0]!.id).toBe('largo');
+  });
+  it('avisa de los vuelos que salen de madrugada', () => {
+    expect(earlyStarts(flight('bien', 100, { dep: '2027-03-01T07:00' }, { dep: '2027-03-06T12:00' }))).toEqual([]);
+    expect(earlyStarts(flight('pronto', 100, { dep: '2027-03-01T10:00' }, { dep: '2027-03-06T06:00' }))).toEqual(['La vuelta sale a las 06:00: hay que estar en el aeropuerto sobre las 04:00.']);
+    expect(earlyStarts(flight('noche', 100, { dep: '2027-03-01T00:30' }, { dep: '2027-03-06T12:00' }))).toEqual(['La ida sale a las 00:30: hay que estar en el aeropuerto sobre las 22:30 del día anterior.']);
   });
   it('no se deja engañar por una nota alta con pocas opiniones ni por un sitio lejano', () => {
     const list = [stay('pocas', { score: 10, reviews: 2 }), stay('buena', { score: 9 }), stay('lejos', { score: 9, km: 15 }), stay('cara', { score: 9.2, price: 900 })];

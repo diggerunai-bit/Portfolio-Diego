@@ -1,3 +1,4 @@
+import { DESKTOP } from './device';
 import exifr from 'exifr';
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { localDateTime } from './dates';
@@ -180,7 +181,7 @@ export function download(blob: Blob, name: string) {
 /** Menú de compartir del móvil si admite archivos; si no, descarga. */
 export async function shareFile(blob: Blob, name: string) {
   const file = new File([blob], name, { type: blob.type });
-  if (navigator.canShare?.({ files: [file] })) {
+  if (!DESKTOP && navigator.canShare?.({ files: [file] })) {
     try {
       await navigator.share({ files: [file] });
       return;
